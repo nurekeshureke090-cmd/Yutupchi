@@ -1,2 +1,4 @@
 .venv/
 image-search/
+
+node_modules/
