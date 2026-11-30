@@ -21,6 +21,7 @@ import StepHeader from '@/components/dashboard/StepHeader';
 import { ACCENTS } from '@/components/dashboard/accents';
 import { useSettings, type AppLanguage, type AppTheme } from '@/context/SettingsContext';
 import { getUI } from '@/lib/i18n';
+import { PLAN_LABELS, PLAN_SERVICES, daysLeft } from '@/lib/license';
 
 const YELLOW = ACCENTS.violet;
 
@@ -44,7 +45,7 @@ export default function SettingsPage() {
     language, setLanguage,
     theme, setTheme,
     workingFolder, setWorkingFolder,
-    licenseKey, setLicenseKey, isLicensed,
+    licenseKey, setLicenseKey, isLicensed, license, plan, hasService,
     apiKeys, setApiKey,
     lastSavedAt,
   } = useSettings();
@@ -213,13 +214,29 @@ export default function SettingsPage() {
                 type="text"
                 value={licenseKey}
                 onChange={(e) => setLicenseKey(e.target.value)}
-                placeholder="NURAUTO-XXXX-XXXX"
+                placeholder="NURAUTO-PRO-2812-XXXX-XXXX"
                 className="field-input flex-1 font-mono"
               />
               <span className={isLicensed ? 'active-badge self-center' : 'inactive-badge self-center'}>
                 {isLicensed ? `✓ ${t.licensed}` : t.notConnected}
               </span>
             </div>
+
+            {isLicensed && plan ? (
+              <div className="mt-3 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.07] p-3 text-[11.5px]">
+                <p className="font-extrabold text-emerald-300">
+                  {PLAN_LABELS[plan]} tarifi · {daysLeft(license.expiry)} kun qoldi ({license.expiry?.slice(0, 2)}.{license.expiry?.slice(2)} gacha)
+                </p>
+                <p className="mt-1 text-emerald-200/80">
+                  Ochiq xizmatlar: {PLAN_SERVICES[plan].map((k) => CONNECTIONS.find((c) => c.key === k)?.name ?? k).join(', ')}
+                </p>
+              </div>
+            ) : licenseKey.trim().length > 0 ? (
+              <p className="mt-2 inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-red-400">
+                <AlertTriangle size={13} /> {license.reason ?? "Kalit noto'g'ri"}
+              </p>
+            ) : null}
+
             <p className="mt-2 text-[11px] text-[var(--text-tertiary)]">{t.licenseHint}</p>
           </div>
         </div>
@@ -231,7 +248,8 @@ export default function SettingsPage() {
           <p className="text-[12px] text-[var(--text-tertiary)]">{t.apiKeys}</p>
           {CONNECTIONS.map((c) => {
             const val = apiKeys[c.key];
-            const isActive = isLicensed || val.trim().length > 0;
+            const coveredByPlan = hasService(c.key as 'openrouter' | 'googleFlow' | 'unlimitedVeo' | 'nurVoice');
+            const isActive = coveredByPlan || val.trim().length > 0;
             return (
               <div key={c.key} className="connection-row">
                 <div className="min-w-0 flex-1">
@@ -240,6 +258,7 @@ export default function SettingsPage() {
                     <span className={isActive ? 'active-badge' : 'inactive-badge'}>
                       {isActive ? `✓ ${t.active}` : t.notConnected}
                     </span>
+                    {coveredByPlan && <span className="rounded-full bg-[#facc15]/15 px-2 py-0.5 text-[10px] font-extrabold text-[#facc15]">tarifdan</span>}
                   </div>
                   <p className="mt-1 text-[11.5px] text-[var(--text-tertiary)]">{c.desc}</p>
                   <input

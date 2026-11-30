@@ -1,6 +1,7 @@
 'use client';
 
-import { createContext, useContext, useEffect, useState, useCallback, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState, useCallback, type ReactNode } from 'react';
+import { parseLicenseKey, PLAN_SERVICES, type LicensePlan, type LicenseInfo } from '@/lib/license';
 
 export type AppLanguage = 'uz' | 'ru' | 'en';
 export type AppTheme = 'dark' | 'light' | 'system';
@@ -39,6 +40,11 @@ interface SettingsContextType {
   licenseKey: string;
   setLicenseKey: (v: string) => void;
   isLicensed: boolean;
+  license: LicenseInfo;
+  plan: LicensePlan | null;
+  planServices: Array<'openrouter' | 'googleFlow' | 'unlimitedVeo' | 'nurVoice'>;
+  /** Tanlangan tarifda xizmat ochiqmi */
+  hasService: (k: 'openrouter' | 'googleFlow' | 'unlimitedVeo' | 'nurVoice') => boolean;
   apiKeys: ApiKeys;
   setApiKey: (k: keyof ApiKeys, v: string) => void;
   voices: SavedVoice[];
@@ -156,7 +162,14 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const setMusicEnabled = useCallback((musicEnabled: boolean) => setState((s) => ({ ...s, musicEnabled })), []);
   const setSubscribeReminder = useCallback((subscribeReminder: boolean) => setState((s) => ({ ...s, subscribeReminder })), []);
 
-  const isLicensed = state.licenseKey.trim().length >= 4;
+  const license = useMemo(() => parseLicenseKey(state.licenseKey), [state.licenseKey]);
+  const isLicensed = license.valid;
+  const plan = license.plan;
+  const planServices = plan ? PLAN_SERVICES[plan] : [];
+  const hasService = useCallback(
+    (k: 'openrouter' | 'googleFlow' | 'unlimitedVeo' | 'nurVoice') => planServices.includes(k),
+    [planServices]
+  );
 
   return (
     <SettingsContext.Provider
@@ -171,6 +184,10 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         licenseKey: state.licenseKey,
         setLicenseKey,
         isLicensed,
+        license,
+        plan,
+        planServices,
+        hasService,
         apiKeys: state.apiKeys,
         setApiKey,
         voices: state.voices,
