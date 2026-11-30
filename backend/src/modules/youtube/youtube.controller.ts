@@ -6,11 +6,14 @@ import {
 } from "express";
 import { YouTubeService } from "./youtube.service.js";
 import { YouTubeOAuth } from "./youtube.oauth.js";
+import { ZodError } from "zod";
 import { logger } from "../../utils/logger.js";
 import { config } from "../../config/index.js";
-import { VideoUploadSchema, AnalyticsSchema, CHANNEL_ANALYSIS_TOPICS, type ChannelAnalysisInput } from "./youtube.types.js";
+import { VideoUploadSchema, AnalyticsSchema, CHANNEL_ANALYSIS_TOPICS, TranscriptAnalysisSchema, type ChannelAnalysisInput } from "./youtube.types.js";
 import { GeminiClient } from "../ai/gemini.client.js";
 import { YouTubeInsightsService } from "./youtube-insights.service.js";
+import { analyzeTranscript, logAnalysisFailure } from "./transcript-analysis.service.js";
+import { settingsService } from "../settings/settings.service.js";
 import { isYouTubeSessionUrl } from "./youtube.session-url.js";
 
 const youtubeService = new YouTubeService();
@@ -693,7 +696,7 @@ export class YouTubeController {
         return;
       }
 
-      const insight = await insightsService.channelInsight(channelInput, limit);
+      const insight = await insightsService.withUser((user as any).id ?? (user as any).userId ?? null).channelInsight(channelInput, limit);
       res.status(200).json({ success: true, data: insight });
     } catch (error) {
       logger.error("Channel insights error:", error);
@@ -725,11 +728,76 @@ export class YouTubeController {
       }
 
       const lang = typeof req.query.lang === "string" ? req.query.lang : undefined;
-      const result = await insightsService.transcript(videoId, lang);
+      const result = await insightsService.withUser((user as any).id ?? (user as any).userId ?? null).transcript(videoId, lang);
       res.status(200).json({ success: true, data: result });
     } catch (error) {
       logger.error("Transcript error:", error);
       res.status(500).json({ success: false, message: "Transcript failed" });
+    }
+  };
+
+  /**
+   * POST /youtube/analyze-transcript
+   * Video transkriptini AI bilan tahlil qilish: hook, struktura, uslublar, keyingi g'oya.
+   * body: { videoId, title?, text?, durationSec?, lang? } — text berilmasa transkript olinadi.
+   */
+  analyzeTranscriptHandler: RequestHandler = async (
+    req: Request,
+    res: Response,
+    _next: NextFunction,
+  ): Promise<void> => {
+    try {
+      const user = (req as any).user;
+      if (!user) {
+        res.status(401).json({ success: false, message: "Authentication required" });
+        return;
+      }
+
+      const uid = String(user.id ?? user.userId ?? "anonymous");
+      const data = TranscriptAnalysisSchema.parse(req.body);
+
+      const geminiKey = settingsService.resolveSecret(uid, "geminiKey");
+      if (!geminiKey) {
+        res.status(400).json({
+          success: false,
+          message: "AI kaliti (Gemini) kiritilmagan. Sozlamalar → Ulanishlar bo'limida qo'shing.",
+        });
+        return;
+      }
+
+      const gemini = new GeminiClient({
+        apiKey: geminiKey,
+        model: process.env.MODEL || "gemini-2.5-flash",
+      });
+
+      let text = data.text ?? "";
+      let durationSec = data.durationSec ?? 0;
+      let title = data.title ?? "";
+
+      if (!text) {
+        const transcript = await insightsService.withUser(uid).transcript(data.videoId, data.lang);
+        if (!transcript.available) {
+          res.status(400).json({ success: false, message: "Bu videoda subtitr yo'q — transkriptni qo'lda yuboring" });
+          return;
+        }
+        text = transcript.text;
+      }
+
+      if (durationSec <= 0) {
+        // oxirgi satr vaqtidan taxmin
+        durationSec = Math.max(60, Math.round(text.length / 14));
+      }
+
+      const analysis = await analyzeTranscript(gemini, { title, text, durationSec, language: data.lang });
+      res.status(200).json({ success: true, data: analysis });
+    } catch (error) {
+      if (error instanceof ZodError) {
+        res.status(400).json({ success: false, message: "Noto'g'ri so'rov" });
+        return;
+      }
+      logAnalysisFailure("unknown", error);
+      const message = error instanceof Error ? error.message : "Tahlil amalga oshmadi";
+      res.status(500).json({ success: false, message });
     }
   };
 }

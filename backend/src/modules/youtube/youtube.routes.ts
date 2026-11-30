@@ -74,6 +74,17 @@ router.get('/transcript/:videoId', authenticate, youtubeController.videoTranscri
 
 /**
  * @swagger
+ * /youtube/analyze-transcript:
+ *   post:
+ *     summary: Transkriptni AI bilan tahlil qilish (hook, struktura, keyingi g'oya)
+ *     tags: [YouTube]
+ *     security:
+ *       - bearerAuth: []
+ */
+router.post('/analyze-transcript', authenticate, youtubeController.analyzeTranscriptHandler);
+
+/**
+ * @swagger
  * /youtube/callback:
  *   get:
  *     summary: YouTube OAuth callback

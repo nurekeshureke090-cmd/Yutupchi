@@ -22,8 +22,8 @@ import {
 import { useSettings } from '@/context/SettingsContext';
 import { getUI } from '@/lib/i18n';
 import { createProject, detectLanguage, saveProjects, loadProjects, type ProjectFormat } from '@/lib/projects';
-import { youtubeApi } from '@/lib/api';
-import type { ChannelAnalysisResult } from '@/types';
+import { youtubeApi, scriptApi } from '@/lib/api';
+import type { ChannelAnalysisResult, WizardScript } from '@/types';
 
 const FORMATS: Array<{ value: ProjectFormat; label: string; hint: string }> = [
   { value: '16:9', label: '16:9', hint: 'YouTube' },
@@ -100,6 +100,8 @@ export default function NewProjectWizard({ open, onClose, onCreated }: Props) {
   // Matn
   const [scriptText, setScriptText] = useState('');
   const [textSource, setTextSource] = useState<'analyze' | 'auto' | 'manual'>('manual');
+  const [generatingScript, setGeneratingScript] = useState(false);
+  const [aiScript, setAiScript] = useState<WizardScript | null>(null);
   const [detectedLang, setDetectedLang] = useState('');
 
   // Sozlamalar
@@ -154,20 +156,48 @@ export default function NewProjectWizard({ open, onClose, onCreated }: Props) {
   }, [open]);
 
   /* ───────── Ssenariy (demo generator) ───────── */
-  const generateScript = (mode: 'analyze' | 'auto') => {
+  /** Matnni AI yozadi (server: POST /script/wizard). Qolip faqat oflayn zaxira. */
+  const generateScript = async (mode: 'analyze' | 'auto') => {
     const topicTitle = topic.trim() || 'Yangi mavzu';
     const target = selectedDuration.characters;
     const dir = analysis?.bestTopics.find((b) => topicTitle.includes(b.topic) || b.suggestedTitle === topicTitle);
     const matchedGenre = dir?.topic ? matchGenre(dir.topic) : genre;
     setGenre(matchedGenre);
     setDetectedLang(detectLanguage(topicTitle + ' ' + (analysis?.summary ?? '')));
-    setScriptText(buildScript(topicTitle, matchedGenre, selectedDuration.minutes, mode, analysis, target));
-    setTextSource(mode);
-    toast.success(
-      mode === 'analyze'
-        ? `Tahlil asosida ssenariy yozildi (~${selectedDuration.minutes} daqiqa)`
-        : `Ssenariy yozildi (~${selectedDuration.minutes} daqiqa)`,
-    );
+
+    setGeneratingScript(true);
+    toast.loading('AI ssenariy yozmoqda…', { id: 'wizard-script' });
+    try {
+      const result = await scriptApi.wizard({
+        topic: topicTitle,
+        genre: matchedGenre,
+        durationMinutes: selectedDuration.minutes,
+        language: language,
+        styles: selectedStyles,
+        format,
+        channelSummary: analysis?.summary ?? null,
+        bestTopics: analysis?.bestTopics?.map((b) => b.topic).slice(0, 8) ?? [],
+        mode,
+      });
+      setScriptText(result.scriptText);
+      setAiScript(result);
+      setTextSource(mode);
+      toast.success(
+        `Ssenariy tayyor · ${result.wordCount} so'z · ~${result.estimatedMinutes} daqiqa`,
+        { id: 'wizard-script' },
+      );
+    } catch (err) {
+      // AI kaliti yo'q / server xatosi — mahalliy qolip bilan davom etamiz
+      setScriptText(buildScript(topicTitle, matchedGenre, selectedDuration.minutes, mode, analysis, target));
+      setAiScript(null);
+      setTextSource(mode);
+      toast.error(
+        `${err instanceof Error ? err.message : 'AI yozolmadi'} — qolip bilan to'ldirildi`,
+        { id: 'wizard-script', duration: 6000 },
+      );
+    } finally {
+      setGeneratingScript(false);
+    }
   };
 
   /* ───────── Personaj / uslub ───────── */
@@ -224,6 +254,8 @@ export default function NewProjectWizard({ open, onClose, onCreated }: Props) {
       ...project,
       durationMinutes: selectedDuration.minutes,
       textSource,
+      aiVisuals: aiScript?.visuals ?? [],
+      aiOutline: aiScript?.outline ?? [],
       channelAnalysis: analysis ? { channelName, summary: analysis.summary } : null,
     };
     const all = loadProjects();
@@ -546,14 +578,17 @@ export default function NewProjectWizard({ open, onClose, onCreated }: Props) {
                       <button
                         type="button"
                         onClick={() => generateScript('analyze')}
-                        className="btn-yellow inline-flex items-center gap-1.5 !px-3 !py-1.5 text-[11.5px]"
+                        disabled={generatingScript}
+                        className="btn-yellow inline-flex items-center gap-1.5 !px-3 !py-1.5 text-[11.5px] disabled:opacity-60"
                       >
-                        <Wand2 size={13} /> Tahlil asosida yoz
+                        {generatingScript ? <Loader2 size={13} className="animate-spin" /> : <Wand2 size={13} />}
+                        Tahlil asosida yoz
                       </button>
                       <button
                         type="button"
                         onClick={() => generateScript('auto')}
-                        className="btn-ghost-dark inline-flex items-center gap-1.5 !px-3 !py-1.5 text-[11.5px]"
+                        disabled={generatingScript}
+                        className="btn-ghost-dark inline-flex items-center gap-1.5 !px-3 !py-1.5 text-[11.5px] disabled:opacity-60"
                       >
                         <Sparkles size={13} /> O&apos;zi yozsin
                       </button>
@@ -580,6 +615,32 @@ export default function NewProjectWizard({ open, onClose, onCreated }: Props) {
                     {detectedLang && <span className="text-emerald-400">✓ {t.detectedLang}: {detectedLang}</span>}
                   </div>
                   <p className="mt-1 text-[10.5px] text-[var(--text-muted)]">{t.readyTextHint}</p>
+
+                  {aiScript && (
+                    <div className="mt-2 space-y-2 rounded-xl border border-[#facc15]/20 bg-[#facc15]/[0.05] p-2.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {aiScript.outline.map((o, i) => (
+                          <span
+                            key={`${o.label}-${i}`}
+                            className="rounded-full bg-[#0c0c11] px-2 py-0.5 text-[10.5px] font-bold text-[#facc15]"
+                            title={o.summary}
+                          >
+                            {o.label} · {o.approxSeconds}s
+                          </span>
+                        ))}
+                        <span className="text-[10.5px] text-[var(--text-tertiary)]">
+                          {aiScript.wordCount} so&apos;z · {aiScript.visuals.length} vizual
+                        </span>
+                      </div>
+                      {aiScript.channelNotes.length > 0 && (
+                        <ul className="space-y-0.5 text-[10.5px] text-[var(--text-secondary)]">
+                          {aiScript.channelNotes.map((n, i) => (
+                            <li key={i}>• {n}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div>

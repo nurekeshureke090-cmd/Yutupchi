@@ -27,6 +27,10 @@ export interface ApiKeys {
   unlimitedVeo: string;
   nurVoice: string;
   pixels: string;
+  /** YouTube Data API v3 kaliti — kanal tahlili uchun */
+  youtubeApiKey: string;
+  /** Gemini (AI) kaliti — transkript tahlili uchun */
+  geminiKey: string;
 }
 
 interface SettingsContextType {
@@ -84,7 +88,7 @@ const DEFAULTS: Persisted = {
   theme: 'dark',
   workingFolder: '/NurAuto/Loyihalar',
   licenseKey: '',
-  apiKeys: { openrouter: '', googleFlow: '', unlimitedVeo: '', nurVoice: '', pixels: '' },
+  apiKeys: { openrouter: '', googleFlow: '', unlimitedVeo: '', nurVoice: '', pixels: '', youtubeApiKey: '', geminiKey: '' },
   voices: [],
   characters: [],
   musicFileName: '',

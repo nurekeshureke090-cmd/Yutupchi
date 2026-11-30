@@ -473,3 +473,29 @@ export interface TranscriptResult {
   srt: string;
   source: 'captions' | 'unavailable';
 }
+
+// Transkript AI tahlili
+export interface TranscriptAnalysis {
+  summary: string;
+  hook: { quote: string; type: string; verdict: string };
+  structure: Array<{ atSec: number; label: string; note: string }>;
+  patterns: string[];
+  weakSpots: string[];
+  reusablePhrases: string[];
+  whyItWorked: string[];
+  nextVideoIdea: { title: string; outline: string[] };
+  stats: { words: number; minutes: number; wordsPerMinute: number; questions: number; numbers: number };
+}
+
+// Loyiha ustasi: AI yozgan to'liq ovoz matni
+export interface WizardScript {
+  title: string;
+  hook: string;
+  scriptText: string;
+  outline: Array<{ label: string; summary: string; approxSeconds: number }>;
+  visuals: string[];
+  language: string;
+  wordCount: number;
+  estimatedMinutes: number;
+  channelNotes: string[];
+}

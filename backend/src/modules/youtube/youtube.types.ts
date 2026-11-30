@@ -157,3 +157,12 @@ export interface ChannelAnalysisResult {
   audience: string;
   nextActions: string[];
 }
+
+// Transkript tahlili request
+export const TranscriptAnalysisSchema = z.object({
+  videoId: z.string().min(5),
+  title: z.string().min(1).optional(),
+  text: z.string().min(20).optional(),
+  durationSec: z.number().min(0).optional(),
+  lang: z.string().max(12).optional(),
+});

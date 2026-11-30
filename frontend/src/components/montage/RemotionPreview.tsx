@@ -28,7 +28,7 @@ export interface MontageFrameItem {
   act?: string;
 }
 
-interface MontageCompositionProps {
+export interface MontageCompositionProps {
   frames: MontageFrameItem[];
   aspectRatio: '16:9' | '9:16' | '1:1' | '4:5';
   voiceFileName?: string | null;
@@ -41,7 +41,7 @@ interface MontageCompositionProps {
   title?: string;
 }
 
-function aspectToSize(ratio: MontageCompositionProps['aspectRatio']): { width: number; height: number } {
+export function aspectToSize(ratio: MontageCompositionProps['aspectRatio']): { width: number; height: number } {
   if (ratio === '9:16') return { width: 720, height: 1280 };
   if (ratio === '1:1') return { width: 1080, height: 1080 };
   if (ratio === '4:5') return { width: 864, height: 1080 };
@@ -164,7 +164,7 @@ function FrameShot({
   );
 }
 
-function MontageComposition({ frames, aspectRatio, subscribeReminder, reminderFrameIndexes, subtitles }: MontageCompositionProps) {
+export function MontageComposition({ frames, aspectRatio, subscribeReminder, reminderFrameIndexes, subtitles }: MontageCompositionProps) {
   const { fps } = useVideoConfig();
   const perFrame = Math.max(1, Math.round(6 * fps)); // har 6 sekund
 
@@ -183,6 +183,40 @@ function MontageComposition({ frames, aspectRatio, subscribeReminder, reminderFr
       ))}
     </AbsoluteFill>
   );
+}
+
+/** Kompozitsiya uchun standart props (eksport va preview bir xil bo'lishi uchun) */
+export function buildCompositionProps({
+  frames,
+  aspectRatio,
+  musicFileName,
+  musicEnabled,
+  subscribeReminder,
+  subtitles = true,
+  title,
+}: {
+  frames: MontageFrameItem[];
+  aspectRatio: '16:9' | '9:16' | '1:1' | '4:5';
+  musicFileName?: string | null;
+  musicEnabled?: boolean;
+  subscribeReminder?: boolean;
+  subtitles?: boolean;
+  title?: string;
+}): MontageCompositionProps {
+  const reminderFrameIndexes =
+    subscribeReminder && frames.length >= 6
+      ? [Math.round(frames.length * 0.42), Math.round(frames.length * 0.68)]
+      : [];
+  return {
+    frames,
+    aspectRatio,
+    musicFileName: musicFileName ?? null,
+    musicEnabled: Boolean(musicEnabled),
+    subscribeReminder: Boolean(subscribeReminder),
+    reminderFrameIndexes,
+    subtitles: Boolean(subtitles),
+    title,
+  };
 }
 
 export interface RemotionPreviewHandle {

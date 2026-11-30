@@ -825,6 +825,54 @@ export function demoRespond(method: string, endpoint: string, body?: unknown): u
     }));
   }
 
+  if (key === 'POST /youtube/analyze-transcript') {
+    return wait(1500).then(() => ({
+      summary:
+        "Video an'anaviy tarixiy hikoya strukturasida: hook → kontekst → burilish → ochilish → CTA. Birinchi 15 sekund savol bilan boshlanadi, bu retention uchun yaxshi ishlaydi. Kamchilik: o'rtada 2 daqiqa statik tushuntirish bor.",
+      hook: {
+        quote: "Hammasi o'tgan asrning boshlarida boshlangan — va hech kim bu tafsilotni aytmagan.",
+        type: 'sir/va\u2019da',
+        verdict: "kuchli — savol va sir birga ishlatilgan, lekin aniq raqam yo'q",
+      },
+      structure: [
+        { atSec: 0, label: 'Hook', note: 'sir + va\u2019da, kadrda shahar darvozasi' },
+        { atSec: 15, label: 'Kontekst', note: 'joy, vaqt va qahramon tanishtiriladi' },
+        { atSec: 95, label: 'Burilish', note: "hujjat topiladi — eng yuqori retention nuqtasi" },
+        { atSec: 190, label: 'Ochilish', note: 'sabab tushuntiriladi' },
+        { atSec: 240, label: 'CTA', note: 'obuna + keyingi video ishorasi' },
+      ],
+      patterns: [
+        'Har bob oxirida savol qoldirish',
+        'Raqam va sanadan foydalanish (1920, 700 yil)',
+        'Kadrda doim bitta detalga yaqinlashish',
+      ],
+      weakSpots: [
+        "1:30–2:30 orasida 60 sekund statik tushuntirish — bu yerda 15-20% tomoshabin ketadi",
+        "CTA faqat oxirida — o'rtada ham eslatma kerak",
+      ],
+      reusablePhrases: [
+        'hech kim bu tafsilotni aytmagan',
+        'arxivdan bitta varaq topildi',
+        'bu butun hikoyani o\u2019zgartirdi',
+      ],
+      whyItWorked: [
+        "Hook aniq sir va\u2019da qiladi",
+        'Har 40 sekundda yangi fakt beriladi',
+        'Vizual har 6 sekundda almashadi',
+      ],
+      nextVideoIdea: {
+        title: "Shu shaharning ikkinchi siri: 1972-yilgi yo'qolgan ro'yxat",
+        outline: [
+          'Hook: bitta ism ro\u2019yxatdan o\u2019chirilgan',
+          'Kontekst: o\u2019sha yilgi voqealar',
+          'Burilish: guvohning xati topiladi',
+          'CTA: obuna + keyingi qism',
+        ],
+      },
+      stats: { words: 1240, minutes: 5, wordsPerMinute: 248, questions: 7, numbers: 18 },
+    }));
+  }
+
   if (key === 'POST /youtube/analyze-channel') {
     return wait(1800).then(() => ({
       channel: {
@@ -900,6 +948,33 @@ export function demoRespond(method: string, endpoint: string, body?: unknown): u
   }
 
   // Script / Thumbnail — dynamically tailored to the selected idea
+  if (key === 'POST /script/wizard') {
+    const params = (body ?? {}) as { topic?: string; durationMinutes?: number; genre?: string; language?: string };
+    const minutes = params.durationMinutes ?? 10;
+    const topic = params.topic ?? 'Yangi mavzu';
+    return wait(1400).then(() => {
+      const charTarget = minutes * 840;
+      const para = `Bu videoda ${topic} haqida gapiramiz. `;
+      const scriptText = para.repeat(Math.max(6, Math.ceil(charTarget / para.length))).slice(0, charTarget);
+      return {
+        title: `${topic} — hujjatli hikoya`,
+        hook: `Agar ${topic} haqida hamma bilgan narsa yolg'on bo'lsa-chi?`,
+        scriptText,
+        outline: [
+          { label: 'Hook', summary: 'Savol bilan ochilish', approxSeconds: 15 },
+          { label: 'Akt 1', summary: 'Kontekst va qahramon', approxSeconds: Math.round(minutes * 20) },
+          { label: 'Akt 2', summary: 'Ziddiyat kuchayadi', approxSeconds: Math.round(minutes * 30) },
+          { label: 'Akt 3', summary: 'Yechim va burilish', approxSeconds: Math.round(minutes * 32) },
+          { label: 'Yakun', summary: 'Chaqiriq', approxSeconds: 15 },
+        ],
+        visuals: Array.from({ length: Math.max(4, Math.round(minutes * 2)) }, (_, i) => `cinematic shot ${i + 1} of ${topic}`),
+        language: params.language ?? 'uz',
+        wordCount: Math.round(scriptText.split(/\s+/).length),
+        estimatedMinutes: minutes,
+        channelNotes: ['Hookni birinchi 3 sekundda savol bilan boshlang', 'Har 40 sekundda vizual almashinuv'],
+      };
+    });
+  }
   if (key === 'POST /script/generate') {
     const idea = (body as { idea?: Partial<VideoIdea> } | undefined)?.idea;
     return wait(1100).then(() => ({ script: buildDemoScript(idea) }));

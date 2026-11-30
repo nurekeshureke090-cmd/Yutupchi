@@ -213,6 +213,7 @@ export function createApp(): Express {
   app.use("/script", scriptRoutes);
   app.use("/thumbnail", thumbnailRoutes);
   app.use("/support", supportRoutes);
+  app.use("/settings", settingsRoutes);
   app.use("/image", imageRoutes);
   app.use("/audio", audioRoutes);
   app.use("/video", videoRoutes);

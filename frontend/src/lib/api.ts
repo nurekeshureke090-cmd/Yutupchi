@@ -24,6 +24,8 @@ import type {
   ChannelAnalysisResponse,
   ChannelInsight,
   TranscriptResult,
+  TranscriptAnalysis,
+  WizardScript,
   ResearchResult,
   AIAnalysisResponse,
   VideoIdeasResponse,
@@ -336,6 +338,22 @@ export const youtubeApi = {
     const qs = lang ? `?lang=${encodeURIComponent(lang)}` : '';
     return apiFetch<TranscriptResult>(`/youtube/transcript/${videoId}${qs}`, {}, API_BASE, 90_000);
   },
+
+  /** POST /youtube/analyze-transcript — transkriptni AI bilan tahlil qilish */
+  async analyzeTranscript(params: {
+    videoId: string;
+    title?: string;
+    text?: string;
+    durationSec?: number;
+    lang?: string;
+  }): Promise<TranscriptAnalysis> {
+    return apiFetch<TranscriptAnalysis>(
+      '/youtube/analyze-transcript',
+      { method: 'POST', body: JSON.stringify(params) },
+      API_BASE,
+      180_000,
+    );
+  },
 };
 
 // ===== Model Settings API (rasm modeli tanlash) =====
@@ -382,6 +400,49 @@ export const modelSettingsApi = {
       PROXY_BASE,
       90_000,
     );
+  },
+};
+
+// ===== Settings API (kalitlarni serverda shifrlab saqlash) =====
+export interface ServerSecretState {
+  set: boolean;
+  masked: string;
+}
+
+export interface ServerSettings {
+  language: 'uz' | 'ru' | 'en';
+  theme: 'dark' | 'light' | 'system';
+  workingFolder: string;
+  licenseKey: string;
+  secrets: Record<string, ServerSecretState>;
+  updatedAt: string | null;
+}
+
+export const settingsApi = {
+  /** GET /settings — maskalangan kalitlar */
+  async get(): Promise<ServerSettings> {
+    return apiFetch<ServerSettings>('/settings');
+  },
+
+  /** PUT /settings — avto-saqlash; kalitlar shifrlanadi */
+  async update(patch: {
+    language?: 'uz' | 'ru' | 'en';
+    theme?: 'dark' | 'light' | 'system';
+    workingFolder?: string;
+    licenseKey?: string;
+    secrets?: Partial<Record<'youtubeApiKey' | 'openrouterKey' | 'geminiKey' | 'flowKey' | 'veoKey' | 'voiceKey', string>>;
+  }): Promise<ServerSettings> {
+    return apiFetch<ServerSettings>('/settings', { method: 'PUT', body: JSON.stringify(patch) });
+  },
+
+  /** POST /settings/test/youtube — kalitni jonli tekshirish */
+  async testYoutube(key: string): Promise<{ ok: boolean; message: string }> {
+    // Avval kalitni saqlaymiz (test serverdagi kalitdan foydalanadi)
+    await apiFetch<ServerSettings>('/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ secrets: { youtubeApiKey: key } }),
+    });
+    return apiFetch<{ ok: boolean; message: string }>('/settings/test/youtube', { method: 'POST' }, API_BASE, 30_000);
   },
 };
 
@@ -433,6 +494,27 @@ export const scriptApi = {
       method: 'POST',
       body: JSON.stringify({ idea, research, analysis }),
     });
+  },
+
+  /**
+   * POST /script/wizard — loyiha ustasi uchun to'liq ovoz matni.
+   * Matnni AI yozadi (browserda qolip yig'ilmaydi).
+   */
+  async wizard(params: {
+    topic: string;
+    genre?: string;
+    durationMinutes?: number;
+    language?: string;
+    styles?: string[];
+    format?: string;
+    channelSummary?: string | null;
+    bestTopics?: string[];
+    mode?: 'analyze' | 'auto';
+  }): Promise<WizardScript> {
+    return apiFetch<WizardScript>('/script/wizard', {
+      method: 'POST',
+      body: JSON.stringify(params),
+    }, API_BASE, 180_000);
   },
 };
 

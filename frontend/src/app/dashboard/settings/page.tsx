@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { modelSettingsApi, type ImageModelInfo, type ModelSettingsData } from '@/lib/api';
+import { modelSettingsApi, settingsApi, type ImageModelInfo, type ModelSettingsData } from '@/lib/api';
 import { motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 import {
@@ -28,7 +28,7 @@ const YELLOW = ACCENTS.violet;
 type Tab = 'general' | 'connections' | 'models';
 
 const CONNECTIONS: Array<{
-  key: 'openrouter' | 'googleFlow' | 'unlimitedVeo' | 'nurVoice' | 'pixels';
+  key: 'openrouter' | 'googleFlow' | 'unlimitedVeo' | 'nurVoice' | 'pixels' | 'youtubeApiKey' | 'geminiKey';
   name: string;
   desc: string;
 }> = [
@@ -36,11 +36,15 @@ const CONNECTIONS: Array<{
   { key: 'googleFlow', name: 'Google Flow', desc: 'Rasm generatsiyasi.' },
   { key: 'unlimitedVeo', name: 'Unlimited Veo', desc: 'Video generatsiyasi (tarifga bog\'liq).' },
   { key: 'nurVoice', name: 'NurVoice', desc: 'O\'zining ovoz generatori. Sotib olinganda hamma narsa birga keladi, alohida ovoz xizmati kerak emas.' },
+  { key: 'youtubeApiKey', name: 'YouTube Data API v3', desc: 'Kanal tahlili: videolar, statistika, taglar, outlierlar (Google Cloud → YouTube Data API v3 kaliti).' },
+  { key: 'geminiKey', name: 'Gemini (AI)', desc: 'Transkript tahlili va ssenariy yozish (Google AI Studio kaliti).' },
   { key: 'pixels', name: 'Pixels', desc: 'Faqat "Pixels" ulanmagan, uni foydalanuvchi o\'zi ulaydi.' },
 ];
 
 export default function SettingsPage() {
   const [tab, setTab] = useState<Tab>('general');
+  const [testingYt, setTestingYt] = useState(false);
+  const [ytStatus, setYtStatus] = useState<'ok' | 'fail' | null>(null);
   const {
     language, setLanguage,
     theme, setTheme,
@@ -248,7 +252,7 @@ export default function SettingsPage() {
           <p className="text-[12px] text-[var(--text-tertiary)]">{t.apiKeys}</p>
           {CONNECTIONS.map((c) => {
             const val = apiKeys[c.key];
-            const coveredByPlan = hasService(c.key as 'openrouter' | 'googleFlow' | 'unlimitedVeo' | 'nurVoice');
+            const coveredByPlan = ['openrouter', 'googleFlow', 'unlimitedVeo', 'nurVoice'].includes(c.key) && hasService(c.key as 'openrouter' | 'googleFlow' | 'unlimitedVeo' | 'nurVoice');
             const isActive = coveredByPlan || val.trim().length > 0;
             return (
               <div key={c.key} className="connection-row">
@@ -269,6 +273,46 @@ export default function SettingsPage() {
                     className="field-input mt-2 font-mono text-[12px]"
                     autoComplete="off"
                   />
+                  {c.key === 'youtubeApiKey' && (
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!val.trim()) {
+                            toast.error('Avval YouTube API kalitini kiriting');
+                            return;
+                          }
+                          setTestingYt(true);
+                          try {
+                            const res = await settingsApi.testYoutube(val.trim());
+                            toast.success(res.message || 'Kalit ishlayapti');
+                            setYtStatus('ok');
+                          } catch (err) {
+                            const msg = err instanceof Error ? err.message : 'Tekshirishda xatolik';
+                            toast.error(msg);
+                            setYtStatus('fail');
+                          } finally {
+                            setTestingYt(false);
+                          }
+                        }}
+                        disabled={testingYt}
+                        className="btn-ghost-dark inline-flex items-center gap-1.5 !py-1.5 !px-2.5 text-[11.5px] disabled:opacity-50"
+                      >
+                        {testingYt ? <Loader2 size={12} className="animate-spin" /> : <ShieldCheck size={12} />}
+                        Kalitni tekshirish
+                      </button>
+                      {ytStatus === 'ok' && <span className="text-[11px] font-bold text-emerald-400">✓ ishlayapti</span>}
+                      {ytStatus === 'fail' && <span className="text-[11px] font-bold text-red-400">✗ xato</span>}
+                      <a
+                        href="https://console.cloud.google.com/apis/library/youtube.googleapis.com"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[11px] font-semibold text-[#facc15] hover:underline"
+                      >
+                        Kalit olish ↗
+                      </a>
+                    </div>
+                  )}
                 </div>
               </div>
             );

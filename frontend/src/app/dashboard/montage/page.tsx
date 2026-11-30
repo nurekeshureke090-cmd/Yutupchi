@@ -15,6 +15,10 @@ import {
   ArrowUpRight,
   Download,
   Clock,
+  X,
+  CheckCircle2,
+  AlertTriangle,
+  Youtube,
 } from 'lucide-react';
 import StepHeader from '@/components/dashboard/StepHeader';
 import { ACCENTS } from '@/components/dashboard/accents';
@@ -22,6 +26,7 @@ import { useSettings } from '@/context/SettingsContext';
 import { getUI } from '@/lib/i18n';
 import { loadProjects, loadScenes, totalDuration, totalFrames, FRAME_SECONDS, type Project, type Scene } from '@/lib/projects';
 import RemotionPreview, { type MontageFrameItem } from '@/components/montage/RemotionPreview';
+import { useMp4Export, saveBlobToFolder, formatBytes, formatEta } from '@/components/montage/useMp4Export';
 
 const YELLOW = ACCENTS.violet;
 
@@ -45,6 +50,8 @@ export default function MontagePage() {
   const [time, setTime] = useState(0);
   const [building, setBuilding] = useState(false);
   const [built, setBuilt] = useState(false);
+  const [savingToFolder, setSavingToFolder] = useState(false);
+  const mp4 = useMp4Export();
 
   useEffect(() => {
     const list = loadProjects();
@@ -129,17 +136,48 @@ export default function MontagePage() {
     return montageFrames[Math.min(idx, Math.max(montageFrames.length - 1, 0))]?.num ?? 1;
   }, [time, montageFrames]);
 
+  const aspectRatio = (project?.format ?? '16:9') as '16:9' | '9:16' | '1:1' | '4:5';
+
+  /** Haqiqiy MP4 — brauzerda Remotion web-renderer bilan kodlanadi */
   const buildVideo = useCallback(async () => {
-    if (scenes.length === 0) {
+    if (scenes.length === 0 || montageFrames.length === 0) {
       toast.error('Sahnalar yo\'q — avval sahna rejasini tuzing');
       return;
     }
     setBuilding(true);
-    await new Promise((r) => setTimeout(r, 2200));
+    const result = await mp4.start({
+      frames: montageFrames,
+      aspectRatio,
+      subscribeReminder,
+      subtitles: true,
+      title: project?.title,
+    });
     setBuilding(false);
-    setBuilt(true);
-    toast.success(`Video yig'ildi va ${workingFolder || 'ishchi papka'}ga saqlandi`);
-  }, [scenes.length, workingFolder]);
+    if (result) {
+      setBuilt(true);
+      toast.success(`MP4 tayyor — ${formatBytes(result.blob.size)}`, { duration: 5000 });
+    } else {
+      setBuilt(false);
+    }
+  }, [mp4, montageFrames, aspectRatio, subscribeReminder, project?.title, scenes.length]);
+
+  const saveToFolder = useCallback(async () => {
+    if (!mp4.url || !mp4.fileName) return;
+    setSavingToFolder(true);
+    try {
+      const blob = await fetch(mp4.url).then((r) => r.blob());
+      const where = await saveBlobToFolder(blob, mp4.fileName);
+      toast.success(
+        where === 'saved'
+          ? `Saqlandi → ${workingFolder || 'ishchi papka'}`
+          : 'Yuklab olish boshlandi (Ishchi papka → Sozlamalar)',
+      );
+    } catch {
+      toast.error('Saqlash amalga oshmadi');
+    } finally {
+      setSavingToFolder(false);
+    }
+  }, [mp4.url, mp4.fileName, workingFolder]);
 
   const tabs: Array<{ id: Tab; label: string }> = [
     { id: 'scenes', label: t.sceneList },
@@ -176,7 +214,7 @@ export default function MontagePage() {
         <div className="card p-4">
           <RemotionPreview
             frames={montageFrames}
-            aspectRatio={(project?.format ?? '16:9') as '16:9' | '9:16' | '1:1' | '4:5'}
+            aspectRatio={aspectRatio}
             subscribeReminder={subscribeReminder}
             musicFileName={musicFileName}
             musicEnabled={musicEnabled}
@@ -424,25 +462,106 @@ export default function MontagePage() {
                 {framesTotal} kadr · har {FRAME_SECONDS} sekundda almashadi
               </p>
             </div>
-            <button
-              type="button"
-              onClick={buildVideo}
-              disabled={building}
-              className="btn-yellow inline-flex items-center gap-2 disabled:opacity-60"
-            >
-              {building ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-              {building ? 'Yig\'ilmoqda…' : t.assembleVideo}
-            </button>
+            <div className="flex items-center gap-2">
+              {building && (
+                <button type="button" onClick={mp4.cancel} className="btn-ghost-dark inline-flex items-center gap-1.5">
+                  <X className="h-3.5 w-3.5" /> Bekor qilish
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={buildVideo}
+                disabled={building}
+                className="btn-yellow inline-flex items-center gap-2 disabled:opacity-60"
+              >
+                {building ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+                {building ? 'Render qilinmoqda…' : t.assembleVideo}
+              </button>
+            </div>
           </div>
+
+          {/* Render jarayoni */}
+          {(mp4.state.stage === 'checking' || mp4.state.stage === 'rendering' || mp4.state.stage === 'encoding') && (
+            <div className="space-y-2 rounded-xl border border-[#facc15]/30 bg-[#facc15]/[0.05] p-3">
+              <div className="flex items-center justify-between text-[11.5px]">
+                <span className="font-semibold text-white">{mp4.state.message}</span>
+                <span className="font-mono text-[#facc15]">{Math.round(mp4.state.progress * 100)}%</span>
+              </div>
+              <div className="h-2 overflow-hidden rounded-full bg-[#232329]">
+                <motion.div
+                  className="h-full rounded-full bg-[#facc15]"
+                  style={{ width: `${Math.max(mp4.state.progress * 100, 2)}%` }}
+                  transition={{ duration: 0.2 }}
+                />
+              </div>
+              <p className="font-mono text-[10.5px] text-[var(--text-tertiary)]">
+                {mp4.state.renderedFrames}/{mp4.state.totalFrames} kadr · qolgan vaqt ≈ {formatEta(mp4.state.etaSec)}
+              </p>
+            </div>
+          )}
+
+          {mp4.state.stage === 'error' && (
+            <div className="flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-[11.5px] text-red-300">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /> {mp4.state.message}
+            </div>
+          )}
           <div className="rounded-xl border border-[#232329] bg-[#0c0c11] p-3 text-[11.5px] text-[var(--text-tertiary)]">
             {t.savedToFolder}: <span className="font-mono text-[#facc15]">{workingFolder || '/NurAuto/Loyihalar'}</span>
             <br />
+            Render brauzerda (WebCodecs) bajariladi — hech qanday fayl serverga chiqmaydi.
+            <br />
             Qolganini YouTube&apos;ga yuklash mumkin.
           </div>
-          {built && (
-            <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-3 text-[12px] font-semibold text-emerald-300">
-              ✓ Video tayyor · {fmt(total)} · {scenes.length} sahna
-              {subscribeReminder ? ` · subscribe eslatmasi ${fmt(reminderTimes[0] ?? 0)} va ${fmt(reminderTimes[1] ?? 0)}` : ''}
+          {built && mp4.url && (
+            <div className="space-y-3 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.08] p-3">
+              <div className="flex items-start gap-2">
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-[12px] font-bold text-emerald-300">
+                    MP4 tayyor · {formatBytes(mp4.sizeBytes)} · {fmt(total)}
+                  </p>
+                  <p className="truncate font-mono text-[10.5px] text-[var(--text-tertiary)]">{mp4.fileName}</p>
+                  <p className="mt-0.5 text-[10.5px] text-[var(--text-tertiary)]">
+                    {scenes.length} sahna · {mp4.state.totalFrames} kadr · har {FRAME_SECONDS}s almashinuv
+                    {subscribeReminder
+                      ? ` · subscribe eslatmasi ${fmt(reminderTimes[0] ?? 0)} va ${fmt(reminderTimes[1] ?? 0)}`
+                      : ''}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <a href={mp4.url} download={mp4.fileName} className="btn-yellow inline-flex items-center gap-1.5 !py-1.5 text-[11.5px]">
+                  <Download className="h-3.5 w-3.5" /> Yuklab olish
+                </a>
+                <button
+                  type="button"
+                  onClick={saveToFolder}
+                  disabled={savingToFolder}
+                  className="btn-ghost-dark inline-flex items-center gap-1.5 disabled:opacity-60"
+                >
+                  {savingToFolder ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Film className="h-3.5 w-3.5" />}
+                  Ishchi papkaga saqlash
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    mp4.reset();
+                    setBuilt(false);
+                  }}
+                  className="btn-ghost-dark inline-flex items-center gap-1.5"
+                >
+                  Qayta render
+                </button>
+                <a
+                  href="https://studio.youtube.com"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn-ghost-dark inline-flex items-center gap-1.5"
+                >
+                  <Youtube className="h-3.5 w-3.5" /> YouTube Studio
+                </a>
+              </div>
+              <video src={mp4.url} controls className="w-full rounded-lg border border-[#232329]" style={{ maxHeight: 220 }} />
             </div>
           )}
           <label className="flex items-center justify-between gap-3 rounded-xl border border-[#232329] p-3">

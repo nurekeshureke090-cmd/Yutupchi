@@ -10,7 +10,7 @@
  * Hech qanday pullik servis (MuAPI va h.k.) ishlatilmaydi.
  */
 import { logger } from '../../utils/logger.js';
-import { YouTubeService } from '../youtube/youtube.service.js';
+import { settingsService } from '../settings/settings.service.js';
 
 const API = 'https://www.googleapis.com/youtube/v3';
 
@@ -118,10 +118,17 @@ function weekdayName(dateIso: string): string | null {
 /* ────────────────────────── service ────────────────────────── */
 
 export class YouTubeInsightsService {
-  private youtubeService = new YouTubeService();
+  /** Joriy so'rov uchun foydalanuvchi ID (kalitlarni shu orqali olamiz) */
+  private userId: string | null = null;
 
+  withUser(userId: string | number | null): this {
+    this.userId = userId === null || userId === undefined ? null : String(userId);
+    return this;
+  }
+
+  /** Kalit: foydalanuvchi sozlamasi → env (YOUTUBE_API_KEY) */
   private apiKey(): string {
-    return process.env.YOUTUBE_API_KEY || '';
+    return settingsService.resolveSecret(this.userId, 'youtubeApiKey');
   }
 
   /** Data API bilan GET (kalit orqali) */
@@ -218,11 +225,11 @@ export class YouTubeInsightsService {
     limit: number,
     source: 'api-key' | 'oauth',
   ): Promise<ChannelInsight> {
-    let token: string | undefined;
+    const token: string | undefined = undefined;
     if (source === 'oauth') {
-      const connected = await this.tryConnectedToken();
-      if (!connected) throw new Error('YOUTUBE_API_KEY sozlanmagan va kanal ulanmagan.');
-      token = connected;
+      throw new Error(
+        'YouTube API kaliti kiritilmagan. Sozlamalar → Ulanishlar bo\'limida "YouTube Data API v3" kalitini qo\'shing.',
+      );
     }
 
     const ch = await this.apiGet<{
@@ -334,20 +341,6 @@ export class YouTubeInsightsService {
       }
     }
     return out;
-  }
-
-  /** OAuth token (ulangan kanal) — mavjud bo'lsa */
-  private async tryConnectedToken(): Promise<string | undefined> {
-    try {
-      const anyService = this.youtubeService as unknown as {
-        getYouTubeAccount?: (userId: number) => Promise<{ access_token?: string } | null>;
-      };
-      // userId noma'lum bo'lsa token olinmaydi — API kalit yo'li ishlatiladi
-      if (!anyService.getYouTubeAccount) return undefined;
-      return undefined;
-    } catch {
-      return undefined;
-    }
   }
 
   /** Xom video ro'yxatidan to'liq insight yasash */

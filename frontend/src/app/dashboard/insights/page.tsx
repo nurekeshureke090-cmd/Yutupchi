@@ -21,12 +21,13 @@ import {
   ChevronUp,
   ExternalLink,
   BarChart3,
+  Sparkles,
 } from 'lucide-react';
 import StepHeader from '@/components/dashboard/StepHeader';
 import { ACCENTS } from '@/components/dashboard/accents';
 import { useSettings } from '@/context/SettingsContext';
 import { youtubeApi } from '@/lib/api';
-import type { ChannelInsight, TranscriptResult, VideoInsight } from '@/types';
+import type { ChannelInsight, TranscriptResult, TranscriptAnalysis, VideoInsight } from '@/types';
 
 const YELLOW = ACCENTS.violet;
 
@@ -55,6 +56,7 @@ export default function InsightsPage() {
   // Video detali
   const [openVideo, setOpenVideo] = useState<string | null>(null);
   const [transcript, setTranscript] = useState<Record<string, TranscriptResult | 'loading' | 'error'>>({});
+  const [aiAnalysis, setAiAnalysis] = useState<Record<string, TranscriptAnalysis | 'loading' | 'error'>>({});
   const [sortBy, setSortBy] = useState<'outlier' | 'views' | 'viewsPerDay' | 'date'>('outlier');
 
   const run = async () => {
@@ -86,6 +88,23 @@ export default function InsightsPage() {
     } catch {
       setTranscript((prev) => ({ ...prev, [videoId]: 'error' }));
       toast.error('Transkript yuklanmadi');
+    }
+  };
+
+  const analyzeVideo = async (video: VideoInsight) => {
+    setAiAnalysis((prev) => ({ ...prev, [video.id]: 'loading' }));
+    try {
+      const res = await youtubeApi.analyzeTranscript({
+        videoId: video.id,
+        title: video.title,
+        durationSec: video.durationSec,
+        lang: language === 'uz' ? 'uz' : language === 'ru' ? 'ru' : 'en',
+      });
+      setAiAnalysis((prev) => ({ ...prev, [video.id]: res }));
+      toast.success('AI tahlil tayyor');
+    } catch (err) {
+      setAiAnalysis((prev) => ({ ...prev, [video.id]: 'error' }));
+      toast.error(err instanceof Error ? err.message : 'AI tahlil amalga oshmadi');
     }
   };
 
@@ -343,6 +362,8 @@ export default function InsightsPage() {
                   onToggle={() => setOpenVideo(openVideo === v.id ? null : v.id)}
                   transcript={transcript[v.id]}
                   onLoadTranscript={() => loadTranscript(v.id)}
+                  aiAnalysis={aiAnalysis[v.id]}
+                  onAnalyze={() => analyzeVideo(v)}
                 />
               ))}
             </div>
@@ -359,12 +380,16 @@ function VideoRow({
   onToggle,
   transcript,
   onLoadTranscript,
+  aiAnalysis,
+  onAnalyze,
 }: {
   video: VideoInsight;
   open: boolean;
   onToggle: () => void;
   transcript: TranscriptResult | 'loading' | 'error' | undefined;
   onLoadTranscript: () => void;
+  aiAnalysis: TranscriptAnalysis | 'loading' | 'error' | undefined;
+  onAnalyze: () => void;
 }) {
   const isOutlier = video.outlier >= 3;
   return (
@@ -531,6 +556,138 @@ function VideoRow({
             {!transcript && (
               <p className="text-[11px] text-[var(--text-tertiary)]">
                 &quot;Yuklash&quot; tugmasini bosing — video to&apos;liq matni olinadi (subtitr bo&apos;lsa).
+              </p>
+            )}
+          </div>
+
+          {/* AI tahlil */}
+          <div className="border-t border-[#232329] pt-3">
+            <div className="mb-2 flex items-center justify-between">
+              <p className="field-label !mb-0 inline-flex items-center gap-1.5">
+                <Sparkles className="h-3 w-3" /> AI tahlil (hook, struktura, keyingi g&apos;oya)
+              </p>
+              <button
+                type="button"
+                onClick={onAnalyze}
+                disabled={aiAnalysis === 'loading'}
+                className="btn-yellow inline-flex items-center gap-1.5 !py-1 !px-2.5 text-[11px] disabled:opacity-60"
+              >
+                {aiAnalysis === 'loading' ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
+                AI tahlil qilish
+              </button>
+            </div>
+
+            {aiAnalysis === 'error' && (
+              <p className="rounded-lg bg-red-500/10 p-2 text-[11px] text-red-300">
+                Tahlil amalga oshmadi — Gemini kaliti kiritilganini tekshiring (Sozlamalar → Ulanishlar).
+              </p>
+            )}
+
+            {aiAnalysis && aiAnalysis !== 'loading' && aiAnalysis !== 'error' && (
+              <div className="space-y-2.5 rounded-xl border border-[#facc15]/20 bg-[#facc15]/[0.04] p-3">
+                <p className="text-[11.5px] leading-relaxed text-[var(--text-secondary)]">{aiAnalysis.summary}</p>
+
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <div className="rounded-lg bg-[#0c0c11] p-2">
+                    <p className="mb-0.5 text-[10px] font-extrabold uppercase tracking-wider text-[#facc15]">Hook</p>
+                    <p className="text-[11px] italic text-[var(--text-secondary)]">&quot;{aiAnalysis.hook.quote}&quot;</p>
+                    <p className="mt-1 text-[10.5px] text-[var(--text-tertiary)]">
+                      {aiAnalysis.hook.type} · {aiAnalysis.hook.verdict}
+                    </p>
+                  </div>
+                  <div className="rounded-lg bg-[#0c0c11] p-2">
+                    <p className="mb-0.5 text-[10px] font-extrabold uppercase tracking-wider text-[#facc15]">Statistika</p>
+                    <p className="text-[10.5px] text-[var(--text-tertiary)]">
+                      {aiAnalysis.stats.words} so&apos;z · {aiAnalysis.stats.minutes} daq ·{' '}
+                      {aiAnalysis.stats.wordsPerMinute} so&apos;z/daq
+                      <br />
+                      {aiAnalysis.stats.questions} savol · {aiAnalysis.stats.numbers} raqam
+                    </p>
+                  </div>
+                </div>
+
+                {aiAnalysis.structure.length > 0 && (
+                  <div>
+                    <p className="mb-1 text-[10px] font-extrabold uppercase tracking-wider text-[#facc15]">Struktura</p>
+                    <div className="space-y-1">
+                      {aiAnalysis.structure.map((st, i) => (
+                        <div key={i} className="flex gap-2 text-[11px]">
+                          <span className="shrink-0 font-mono text-[10px] text-[#facc15]">
+                            {Math.floor(st.atSec / 60)}:{String(st.atSec % 60).padStart(2, '0')}
+                          </span>
+                          <span className="shrink-0 font-bold text-white">{st.label}</span>
+                          <span className="text-[var(--text-tertiary)]">{st.note}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <div>
+                    <p className="mb-1 text-[10px] font-extrabold uppercase tracking-wider text-emerald-400">Uslublar</p>
+                    <ul className="space-y-0.5 text-[10.5px] text-[var(--text-secondary)]">
+                      {aiAnalysis.patterns.map((p, i) => (
+                        <li key={i}>• {p}</li>
+                      ))}
+                    </ul>
+                  </div>
+                  <div>
+                    <p className="mb-1 text-[10px] font-extrabold uppercase tracking-wider text-red-400">Zaif joylar</p>
+                    <ul className="space-y-0.5 text-[10.5px] text-[var(--text-secondary)]">
+                      {aiAnalysis.weakSpots.map((p, i) => (
+                        <li key={i}>• {p}</li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+
+                {aiAnalysis.reusablePhrases.length > 0 && (
+                  <div>
+                    <p className="mb-1 text-[10px] font-extrabold uppercase tracking-wider text-[#facc15]">
+                      Qayta ishlatish mumkin
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {aiAnalysis.reusablePhrases.map((p, i) => (
+                        <span key={i} className="rounded-full bg-[#141417] px-2 py-0.5 text-[10.5px] text-[var(--text-secondary)]">
+                          {p}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {aiAnalysis.nextVideoIdea.title && (
+                  <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/[0.06] p-2">
+                    <p className="mb-0.5 text-[10px] font-extrabold uppercase tracking-wider text-emerald-400">
+                      Keyingi video g&apos;oyasi
+                    </p>
+                    <p className="text-[11.5px] font-bold text-white">{aiAnalysis.nextVideoIdea.title}</p>
+                    <ul className="mt-1 space-y-0.5 text-[10.5px] text-[var(--text-secondary)]">
+                      {aiAnalysis.nextVideoIdea.outline.map((o, i) => (
+                        <li key={i}>{i + 1}. {o}</li>
+                      ))}
+                    </ul>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(
+                          `${aiAnalysis.nextVideoIdea.title}\n\n${aiAnalysis.nextVideoIdea.outline.map((o, i) => `${i + 1}. ${o}`).join('\n')}`,
+                        );
+                        toast.success('G\'oya nusxalandi');
+                      }}
+                      className="btn-ghost-dark mt-2 inline-flex items-center gap-1.5 !py-1 !px-2 text-[10.5px]"
+                    >
+                      <Copy size={11} /> Nusxalash
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {!aiAnalysis && (
+              <p className="text-[11px] text-[var(--text-tertiary)]">
+                Transkriptdan hook, struktura va keyingi video g&apos;oyasini ajratib beradi.
               </p>
             )}
           </div>
