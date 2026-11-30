@@ -1,9 +1,8 @@
 /**
- * NurAuto Flow Bridge kengaytmasi bilan aloqa.
+ * NurAuto Flow Bridge kengaytmasi va Tampermonkey Userscript bilan aloqa.
  *
- * Kengaytma flow.google.com'ni avtomatlashtiradi: promptni yozadi,
- * Generate bosadi, natijani qaytaradi. Hech qanday API kalit yoki
- * billing kerak emas — mijozning o'z Flow krediti ishlatiladi.
+ * Kengaytma flow.google.com'ni avtomatlashtiradi: "+ Новый проект" bosadi,
+ * promptni yozadi, Generate bosadi va natijani qaytaradi.
  */
 
 const PAGE = 'nurauto';
@@ -18,7 +17,7 @@ export interface FlowItem {
 }
 
 export interface FlowProgress {
-  phase: 'preparing' | 'generating' | 'uploading' | 'done' | 'error';
+  phase: 'preparing' | 'sending' | 'generating' | 'uploading' | 'done' | 'error';
   current: number;
   total: number;
   batchSize: number;
@@ -44,6 +43,7 @@ interface ExtMessage {
   jobId?: string;
   version?: string;
   done?: number;
+  current?: number;
   total?: number;
   batchSize?: number;
   message?: string;
@@ -56,63 +56,97 @@ interface ExtMessage {
 }
 
 function post(msg: Record<string, unknown>): void {
-  window.postMessage({ source: PAGE, ...msg }, window.location.origin);
+  window.postMessage({ source: PAGE, ...msg }, '*');
+  if (msg.type === 'PING') {
+    window.postMessage({ source: 'nurauto-web', type: 'NURAUTO_EXT_PING' }, '*');
+  } else if (msg.type === 'START') {
+    const payload = {
+      source: 'nurauto-web',
+      type: 'NURAUTO_RUN_FLOW',
+      jobId: msg.jobId,
+      items: msg.items,
+      ts: Date.now(),
+    };
+    window.postMessage(payload, '*');
+    // Shared DOM attribute bridge for Firefox/Android Tampermonkey sandbox
+    if (typeof document !== 'undefined') {
+      document.documentElement.setAttribute('data-nurauto-job', JSON.stringify(payload));
+    }
+  } else if (msg.type === 'CANCEL') {
+    window.postMessage({ source: 'nurauto-web', type: 'NURAUTO_CANCEL_FLOW', jobId: msg.jobId }, '*');
+    if (typeof document !== 'undefined') {
+      document.documentElement.removeAttribute('data-nurauto-job');
+    }
+  }
 }
 
 /**
- * Kengaytma o'rnatilganini tekshirish.
- * Bridge sahifaga <meta name="nurauto-flow-extension"> qo'yadi.
+ * Kengaytma yoki Userscript o'rnatilganini tekshirish.
  */
 export function isExtensionInstalled(): boolean {
   if (typeof document === 'undefined') return false;
-  return Boolean(document.querySelector('meta[name="nurauto-flow-extension"]'));
+  return Boolean(
+    document.querySelector('meta[name="nurauto-flow-extension"], meta[name="nurauto-flow-ext"]')
+  );
 }
 
 /** Kengaytma versiyasi (o'rnatilmagan bo'lsa null) */
 export function extensionVersion(): string | null {
   if (typeof document === 'undefined') return null;
-  const meta = document.querySelector('meta[name="nurauto-flow-extension"]');
+  const meta = document.querySelector(
+    'meta[name="nurauto-flow-extension"], meta[name="nurauto-flow-ext"]'
+  );
   return meta?.getAttribute('content') ?? null;
 }
 
 /**
- * Kengaytmani ping qilish — haqiqatan javob berishini tekshiradi.
- * `timeoutMs` ichida javob kelmasa false.
+ * Kengaytmani ping qilish — haqiqatan javob berishini yoki meta belgisini tekshiradi.
  */
 export function pingExtension(timeoutMs = 2000): Promise<boolean> {
   if (typeof window === 'undefined') return Promise.resolve(false);
+  if (isExtensionInstalled()) return Promise.resolve(true);
 
   return new Promise((resolve) => {
     let settled = false;
 
-    const onMessage = (event: MessageEvent<ExtMessage>) => {
-      if (event.source !== window) return;
-      if (event.data?.source !== EXT) return;
-      if (event.data.type !== 'PONG' && event.data.type !== 'READY') return;
+    const finish = (ok: boolean) => {
       if (settled) return;
       settled = true;
       window.removeEventListener('message', onMessage);
-      resolve(true);
+      clearInterval(metaCheck);
+      resolve(ok);
+    };
+
+    const onMessage = (event: MessageEvent<ExtMessage>) => {
+      const data = event.data;
+      if (!data || data.source !== EXT) return;
+      if (
+        data.type === 'PONG' ||
+        data.type === 'READY' ||
+        data.type === 'NURAUTO_EXT_PONG' ||
+        data.type === 'NURAUTO_EXT_READY'
+      ) {
+        finish(true);
+      }
     };
 
     window.addEventListener('message', onMessage);
     post({ type: 'PING' });
 
+    const metaCheck = setInterval(() => {
+      if (isExtensionInstalled()) {
+        finish(true);
+      }
+    }, 200);
+
     setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      window.removeEventListener('message', onMessage);
-      resolve(false);
+      finish(isExtensionInstalled());
     }, timeoutMs);
   });
 }
 
 /**
  * Promptlarni Flow'da generatsiya qilish.
- *
- * Kengaytma 20 talik batchda boshlaydi; Flow kredit/limit haqida xabar
- * bersa avtomatik 8 talikka, keyin yarmiga tushadi. Natijalar oqim
- * tarzida keladi — har bir kadr tayyor bo'lishi bilan `onMedia` chaqiriladi.
  */
 export function runFlow(
   items: FlowItem[],
@@ -123,7 +157,7 @@ export function runFlow(
 ): { promise: Promise<FlowRunResult>; cancel: () => void } {
   const jobId = `job-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const media: FlowMedia[] = [];
-  const errors: Array<{ id: string; error: string }> = [];
+  const errList: Array<{ id: string; error: string }> = [];
 
   let cancel = () => { /* replaced below */ };
 
@@ -134,16 +168,18 @@ export function runFlow(
     }
 
     let finished = false;
+    let lastDomEventTs = 0;
 
     const cleanup = () => {
       window.removeEventListener('message', onMessage);
+      clearInterval(domPoll);
     };
 
     const finish = (cancelled: boolean) => {
       if (finished) return;
       finished = true;
       cleanup();
-      resolve({ media, errors, cancelled });
+      resolve({ media, errors: errList, cancelled });
     };
 
     const fail = (error: string) => {
@@ -153,25 +189,26 @@ export function runFlow(
       reject(new Error(error));
     };
 
-    const onMessage = (event: MessageEvent<ExtMessage>) => {
-      if (event.source !== window) return;
-      const msg = event.data;
+    const handleExtPayload = (msg: ExtMessage) => {
       if (!msg || msg.source !== EXT) return;
       if (msg.jobId && msg.jobId !== jobId) return;
 
       switch (msg.type) {
         case 'PROGRESS':
+        case 'NURAUTO_FLOW_PROGRESS':
           handlers.onProgress?.({
             phase: 'generating',
-            current: msg.done ?? 0,
+            current: msg.done ?? msg.current ?? 0,
             total: msg.total ?? items.length,
             batchSize: msg.batchSize ?? 20,
             message: msg.message ?? '',
           });
           break;
 
-        case 'ITEM': {
+        case 'ITEM':
+        case 'NURAUTO_FLOW_ITEM': {
           if (!msg.id || !msg.base64) break;
+          if (media.some((m) => m.id === msg.id)) break;
           const item: FlowMedia = {
             id: msg.id,
             mimeType: msg.mimeType ?? 'image/png',
@@ -184,10 +221,11 @@ export function runFlow(
         }
 
         case 'ITEM_ERROR':
-          if (msg.id) errors.push({ id: msg.id, error: msg.error ?? 'Noma\'lum xato' });
+          if (msg.id) errList.push({ id: msg.id, error: msg.error ?? "Noma'lum xato" });
           break;
 
         case 'DONE':
+        case 'NURAUTO_FLOW_DONE':
           finish(Boolean(msg.stats?.cancelled));
           break;
 
@@ -201,7 +239,27 @@ export function runFlow(
       }
     };
 
+    const onMessage = (event: MessageEvent<ExtMessage>) => {
+      handleExtPayload(event.data);
+    };
+
     window.addEventListener('message', onMessage);
+
+    // Poll shared DOM attribute for Firefox Tampermonkey events
+    const domPoll = setInterval(() => {
+      if (typeof document === 'undefined') return;
+      const raw = document.documentElement.getAttribute('data-nurauto-event');
+      if (!raw) return;
+      try {
+        const parsed = JSON.parse(raw) as { ts?: number; payload?: ExtMessage };
+        if (parsed.ts && parsed.ts > lastDomEventTs && parsed.payload) {
+          lastDomEventTs = parsed.ts;
+          handleExtPayload({ ...parsed.payload, source: EXT });
+        }
+      } catch {
+        // ignore invalid json
+      }
+    }, 400);
 
     cancel = () => {
       post({ type: 'CANCEL', jobId });

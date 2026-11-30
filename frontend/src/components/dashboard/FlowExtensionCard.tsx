@@ -1,8 +1,9 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Check, ChevronDown, Download, RefreshCw, Sparkles, Zap } from 'lucide-react';
+import { Check, ChevronDown, Download, RefreshCw, Sparkles } from 'lucide-react';
+import { isExtensionInstalled } from '@/lib/flow-extension';
 
 interface Props {
   status: 'checking' | 'ready' | 'missing';
@@ -12,7 +13,18 @@ interface Props {
 }
 
 export default function FlowExtensionCard({ status, version, onRecheck, accent }: Props) {
-  const [showSetup, setShowSetup] = useState(true);
+  const [showSetup, setShowSetup] = useState(false);
+
+  // Auto-detect when Tampermonkey userscript injects the meta tag after page load
+  useEffect(() => {
+    if (status === 'ready') return;
+    const timer = setInterval(() => {
+      if (isExtensionInstalled()) {
+        onRecheck();
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [status, onRecheck]);
 
   if (status === 'ready') {
     return (
@@ -46,7 +58,7 @@ export default function FlowExtensionCard({ status, version, onRecheck, accent }
         <div className="flex items-center gap-2.5 min-w-0">
           <Sparkles size={15} style={{ color: accent }} className="shrink-0" />
           <p className="text-[13px] font-medium text-white">
-            Flow Bridge kengaytmasi (v1.1.0 — &quot;+ Новый проект&quot; avtomatik bosadi)
+            Flow Bridge kengaytmasi sozlamalari (v1.2.0)
           </p>
         </div>
 
@@ -55,7 +67,7 @@ export default function FlowExtensionCard({ status, version, onRecheck, accent }
           onClick={() => setShowSetup((v) => !v)}
           className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)] hover:text-white transition-colors"
         >
-          <span>{showSetup ? 'Yopish' : "O'rnatish"}</span>
+          <span>{showSetup ? 'Yopish' : 'Kengaytma fayllari'}</span>
           <ChevronDown
             size={13}
             className={`transition-transform duration-200 ${showSetup ? 'rotate-180' : ''}`}
@@ -68,21 +80,21 @@ export default function FlowExtensionCard({ status, version, onRecheck, accent }
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <a
               href="/extension/nurauto-flow.user.js"
-              className="btn btn-primary btn-sm justify-center"
+              className="btn btn-secondary btn-sm justify-center"
             >
-              <Zap size={13} /> 1-bosishda o&apos;rnatish (.user.js — Tampermonkey)
+              <Download size={13} /> Tampermonkey skriptni yangilash (v1.2.0)
             </a>
             <a
               href="/extension/nurauto-flow-extension.zip"
               download
               className="btn btn-secondary btn-sm justify-center"
             >
-              <Download size={13} /> Chrome / Mises uchun (.zip v1.1.0)
+              <Download size={13} /> Chrome / Mises uchun (.zip)
             </a>
           </div>
           <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-tertiary)]">
             <span>
-              Firefox Add-ons chiqsa: qidiruvga <strong>Tampermonkey</strong> yozib o&apos;rnating va chapdagi <strong>.user.js</strong> tugmasini bosing.
+              Skript o&apos;rnatilgach pastdagi asosiy <strong>&quot;Rasm yaratish&quot;</strong> yoki <strong>&quot;Kadrlarni yaratish&quot;</strong> tugmasini bosing.
             </span>
             <button type="button" onClick={onRecheck} className="btn btn-ghost btn-sm shrink-0">
               <RefreshCw size={12} /> Tekshirish

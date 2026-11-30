@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         NurAuto Flow Bridge (Auto + Новый проект & Prompt)
 // @namespace    https://nurautoklentga.vercel.app/
-// @version      1.1.0
+// @version      1.2.0
 // @description  Avtomatik ravishda flow.google.com da "+ Новый проект" tugmasini bosadi, promptni kiritadi va natijani NurAuto studiyasiga qaytaradi.
 // @author       NurAuto
 // @match        https://nurautoklentga.vercel.app/*
@@ -14,21 +14,22 @@
 // @grant        GM_getValue
 // @grant        GM_addValueChangeListener
 // @grant        GM_openInTab
+// @grant        unsafeWindow
 // @run-at       document-idle
 // ==/UserScript==
 
 (function () {
   'use strict';
 
-  const VERSION = '1.1.0';
+  const VERSION = '1.2.0';
   const JOB_KEY = 'nurauto_flow_job_v1';
   const EVENT_KEY = 'nurauto_flow_event_v1';
+  const pageWin = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
 
   const isFlowSite =
     location.hostname.includes('flow.google.com') ||
     location.hostname.includes('labs.google');
 
-  // Helper wrappers for GM storage with localStorage fallback
   function setStore(key, val) {
     const serialized = JSON.stringify(val);
     try {
@@ -60,23 +61,41 @@
   // PART 1: NURAUTO STUDIO PAGE BRIDGE (nurautoklentga.vercel.app)
   // ============================================================================
   if (!isFlowSite) {
-    // 1. Inject meta marker so NurAuto detects the bridge immediately
     function injectMeta() {
+      const head = document.head || document.documentElement;
+      if (!document.querySelector('meta[name="nurauto-flow-extension"]')) {
+        const m1 = document.createElement('meta');
+        m1.name = 'nurauto-flow-extension';
+        m1.content = VERSION;
+        head.appendChild(m1);
+      }
       if (!document.querySelector('meta[name="nurauto-flow-ext"]')) {
-        const meta = document.createElement('meta');
-        meta.name = 'nurauto-flow-ext';
-        meta.content = VERSION;
-        (document.head || document.documentElement).appendChild(meta);
+        const m2 = document.createElement('meta');
+        m2.name = 'nurauto-flow-ext';
+        m2.content = VERSION;
+        head.appendChild(m2);
       }
     }
     injectMeta();
 
-    window.postMessage(
-      { source: 'nurauto-ext', type: 'NURAUTO_EXT_READY', version: VERSION },
-      '*'
-    );
+    function sendToPage(payload) {
+      const full = { source: 'nurauto-ext', ...payload };
+      try {
+        pageWin.postMessage(full, '*');
+      } catch {}
+      try {
+        window.postMessage(full, '*');
+      } catch {}
+      try {
+        document.documentElement.setAttribute(
+          'data-nurauto-event',
+          JSON.stringify({ ts: Date.now() + Math.random(), payload: full })
+        );
+      } catch {}
+    }
 
-    // Listen for events coming back from flow.google.com tab
+    sendToPage({ type: 'READY', version: VERSION });
+
     let lastEventTs = 0;
     function handleIncomingEvent(raw) {
       if (!raw) return;
@@ -90,7 +109,9 @@
       }
       if (!evt || !evt.ts || evt.ts <= lastEventTs) return;
       lastEventTs = evt.ts;
-      window.postMessage({ source: 'nurauto-ext', ...evt.payload }, '*');
+      if (evt.payload) {
+        sendToPage(evt.payload);
+      }
     }
 
     try {
@@ -101,68 +122,89 @@
       }
     } catch {}
 
+    let lastJobTs = 0;
+
+    function startJobRequest(jobId, items) {
+      if (!Array.isArray(items) || items.length === 0) return;
+      const job = {
+        id: jobId || 'job-' + Date.now(),
+        items,
+        currentIndex: 0,
+        status: 'pending',
+        createdAt: Date.now(),
+      };
+      setStore(JOB_KEY, job);
+
+      sendToPage({
+        type: 'PROGRESS',
+        jobId: job.id,
+        done: 0,
+        total: items.length,
+        batchSize: items.length,
+        message: 'flow.google.com ochilmoqda va "+ Новый проект" bosilmoqda...',
+      });
+
+      const targetUrl = 'https://labs.google/fx/ru/tools/flow';
+      try {
+        if (typeof GM_openInTab === 'function') {
+          GM_openInTab(targetUrl, { active: true, insert: true });
+        } else {
+          pageWin.open(targetUrl, '_blank');
+        }
+      } catch {
+        pageWin.open(targetUrl, '_blank');
+      }
+    }
+
+    // Poll shared DOM attribute for jobs triggered by the React app
     setInterval(() => {
+      injectMeta();
       const evt = getStore(EVENT_KEY);
       if (evt) handleIncomingEvent(evt);
-    }, 1000);
 
-    window.addEventListener('message', (event) => {
-      if (event.source !== window) return;
+      const rawJob = document.documentElement.getAttribute('data-nurauto-job');
+      if (rawJob) {
+        try {
+          const parsed = JSON.parse(rawJob);
+          if (parsed && parsed.ts && parsed.ts > lastJobTs && Array.isArray(parsed.items)) {
+            lastJobTs = parsed.ts;
+            document.documentElement.removeAttribute('data-nurauto-job');
+            startJobRequest(parsed.jobId, parsed.items);
+          }
+        } catch {}
+      }
+    }, 400);
+
+    function onWindowMessage(event) {
       const msg = event.data;
-      if (!msg || msg.source !== 'nurauto-web') return;
+      if (!msg) return;
+      if (msg.source !== 'nurauto' && msg.source !== 'nurauto-web') return;
 
-      if (msg.type === 'NURAUTO_EXT_PING') {
+      if (msg.type === 'PING' || msg.type === 'NURAUTO_EXT_PING') {
         injectMeta();
-        window.postMessage(
-          { source: 'nurauto-ext', type: 'NURAUTO_EXT_PONG', version: VERSION },
-          '*'
-        );
+        sendToPage({ type: 'PONG', version: VERSION });
         return;
       }
 
-      if (msg.type === 'NURAUTO_CANCEL_FLOW') {
+      if (msg.type === 'CANCEL' || msg.type === 'NURAUTO_CANCEL_FLOW') {
         setStore(JOB_KEY, null);
         return;
       }
 
-      if (msg.type === 'NURAUTO_RUN_FLOW') {
-        const items = Array.isArray(msg.items) ? msg.items : [];
-        if (items.length === 0) return;
-
-        const job = {
-          id: 'job-' + Date.now(),
-          items,
-          currentIndex: 0,
-          status: 'pending',
-          createdAt: Date.now(),
-        };
-        setStore(JOB_KEY, job);
-
-        window.postMessage(
-          {
-            source: 'nurauto-ext',
-            type: 'NURAUTO_FLOW_PROGRESS',
-            phase: 'preparing',
-            current: 0,
-            total: items.length,
-            batchSize: items.length,
-            message: 'flow.google.com ochilmoqda va "+ Новый проект" bosilmoqda...',
-          },
-          '*'
-        );
-
-        const targetUrl = 'https://labs.google/fx/ru/tools/flow';
-        try {
-          if (typeof GM_openInTab === 'function') {
-            GM_openInTab(targetUrl, { active: true, insert: true });
-          } else {
-            window.open(targetUrl, '_blank');
-          }
-        } catch {
-          window.open(targetUrl, '_blank');
-        }
+      if (msg.type === 'START' || msg.type === 'NURAUTO_RUN_FLOW') {
+        const ts = msg.ts || Date.now();
+        if (ts <= lastJobTs) return;
+        lastJobTs = ts;
+        startJobRequest(msg.jobId, msg.items);
       }
-    });
+    }
+
+    window.addEventListener('message', onWindowMessage);
+    if (pageWin !== window) {
+      try {
+        pageWin.addEventListener('message', onWindowMessage);
+      } catch {}
+    }
 
     return;
   }
@@ -194,7 +236,7 @@
     const rect = el.getBoundingClientRect();
     const x = rect.left + rect.width / 2;
     const y = rect.top + rect.height / 2;
-    const opts = { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y };
+    const opts = { bubbles: true, cancelable: true, view: pageWin, clientX: x, clientY: y };
     el.dispatchEvent(new PointerEvent('pointerdown', opts));
     el.dispatchEvent(new MouseEvent('mousedown', opts));
     el.dispatchEvent(new PointerEvent('pointerup', opts));
@@ -322,7 +364,6 @@
       }
     }
 
-    // Fallback: button inside or right next to the prompt container
     if (inputEl) {
       let parent = inputEl.parentElement;
       for (let i = 0; i < 5 && parent; i++) {
@@ -334,6 +375,53 @@
       }
     }
     return null;
+  }
+
+  function snapshotMediaUrls() {
+    const set = new Set();
+    const els = document.querySelectorAll('img[src], video[src], video source[src]');
+    for (const el of els) {
+      const src = el.currentSrc || el.src || el.getAttribute('src');
+      if (src) set.add(src);
+    }
+    return set;
+  }
+
+  async function waitForNewMedia(beforeSet, timeoutMs) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const els = document.querySelectorAll('img[src], video[src], video source[src]');
+      for (const el of els) {
+        const src = el.currentSrc || el.src || el.getAttribute('src');
+        if (!src || beforeSet.has(src)) continue;
+        if (src.startsWith('data:image/svg')) continue;
+        // Skip small avatars/icons
+        if (el.tagName === 'IMG' && el.naturalWidth > 0 && el.naturalWidth < 200) continue;
+        return {
+          src,
+          isVideo: el.tagName === 'VIDEO' || el.tagName === 'SOURCE',
+        };
+      }
+      await sleep(1000);
+    }
+    return null;
+  }
+
+  async function fetchAsBase64(src) {
+    const res = await fetch(src, { credentials: 'include' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const blob = await res.blob();
+    const buf = await blob.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    let binary = '';
+    const CHUNK = 0x8000;
+    for (let i = 0; i < bytes.length; i += CHUNK) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK));
+    }
+    return {
+      base64: btoa(binary),
+      mimeType: blob.type || 'image/png',
+    };
   }
 
   function showFloatingBanner(text) {
@@ -354,7 +442,6 @@
     if (busy) return;
     const job = getStore(JOB_KEY);
     if (!job || !Array.isArray(job.items) || job.items.length === 0) return;
-    // Ignore stale jobs older than 15 minutes
     if (Date.now() - (job.createdAt || 0) > 15 * 60 * 1000) {
       setStore(JOB_KEY, null);
       return;
@@ -371,10 +458,9 @@
       const currentItem = job.items[idx];
       showFloatingBanner(`Tayyorlanmoqda (${idx + 1}/${job.items.length})...`);
 
-      // Step 1: Wait for either Prompt Input OR "+ Новый проект" button
       let input = findPromptInput();
       if (!input) {
-        for (let wait = 0; wait < 30; wait++) {
+        for (let wait = 0; wait < 25; wait++) {
           input = findPromptInput();
           if (input) break;
 
@@ -396,12 +482,13 @@
         return;
       }
 
-      // Step 2: Enter the prompt text
+      const beforeMedia = snapshotMediaUrls();
+
       showFloatingBanner(`Prompt yozilmoqda (${idx + 1}/${job.items.length})...`);
       emitToStudio({
-        type: 'NURAUTO_FLOW_PROGRESS',
-        phase: 'sending',
-        current: idx,
+        type: 'PROGRESS',
+        jobId: job.id,
+        done: idx,
         total: job.items.length,
         batchSize: job.items.length,
         message: `Flow: prompt yozilmoqda (${idx + 1}/${job.items.length})...`,
@@ -410,7 +497,6 @@
       setPromptValue(input, currentItem.prompt);
       await sleep(700);
 
-      // Step 3: Click Generate / Submit button or press Enter
       const submitBtn = findSubmitButton(input);
       showFloatingBanner('Generatsiya boshlanmoqda...');
       if (submitBtn) {
@@ -427,21 +513,43 @@
         );
       }
 
-      // Advance job index so it won't re-submit the same prompt
       job.currentIndex = idx + 1;
       setStore(JOB_KEY, job);
 
-      showFloatingBanner(`Prompt yuborildi! Rasm/video yaratilmoqda (${idx + 1}/${job.items.length})...`);
+      showFloatingBanner(`Generatsiya kutilmoqda (${idx + 1}/${job.items.length})...`);
       emitToStudio({
-        type: 'NURAUTO_FLOW_PROGRESS',
-        phase: 'generating',
-        current: idx + 1,
+        type: 'PROGRESS',
+        jobId: job.id,
+        done: idx,
         total: job.items.length,
         batchSize: job.items.length,
-        message: `Flow'da generatsiya boshlandi (${idx + 1}/${job.items.length})`,
+        message: `Flow'da generatsiya qilinmoqda (${idx + 1}/${job.items.length})...`,
       });
 
-      await sleep(4000);
+      const found = await waitForNewMedia(beforeMedia, 120000);
+      if (found && found.src) {
+        try {
+          const mediaData = await fetchAsBase64(found.src);
+          emitToStudio({
+            type: 'ITEM',
+            jobId: job.id,
+            id: currentItem.id,
+            mimeType: mediaData.mimeType,
+            base64: mediaData.base64,
+            isVideo: found.isVideo,
+          });
+        } catch {}
+      }
+
+      if (job.currentIndex >= job.items.length) {
+        emitToStudio({
+          type: 'DONE',
+          jobId: job.id,
+          stats: { done: job.items.length, total: job.items.length, cancelled: false },
+        });
+        showFloatingBanner('Barcha kadrlar tayyor! NurAuto sahifasiga qayting ✓');
+        setStore(JOB_KEY, null);
+      }
     } catch (err) {
       console.error('[NurAuto Userscript Error]', err);
     } finally {
@@ -449,7 +557,6 @@
     }
   }
 
-  // Poll every 1.5s on Flow site (handles SPA navigation after clicking "+ Новый проект")
   setInterval(processActiveJob, 1500);
   setTimeout(processActiveJob, 800);
 })();
