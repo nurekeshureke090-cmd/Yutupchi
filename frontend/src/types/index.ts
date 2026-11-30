@@ -417,3 +417,59 @@ export const PIPELINE_STEPS = [
   { id: 'script', label: 'Script', icon: 'scroll' },
   { id: 'thumbnail', label: 'Thumbnail', icon: 'image' },
 ] as const;
+
+// ===== YouTube Insights (vidIQ uslubi) =====
+export interface VideoInsight {
+  id: string;
+  title: string;
+  description: string;
+  thumbnail: string;
+  publishedAt: string;
+  durationSec: number;
+  durationText: string;
+  viewCount: number;
+  likeCount: number;
+  commentCount: number;
+  viewsPerDay: number;
+  viewsToSubs: number | null;
+  outlier: number;
+  tags: string[];
+  titleHooks: string[];
+  flags: string[];
+  url: string;
+}
+
+export interface ChannelInsight {
+  channelId: string;
+  channelName: string;
+  handle: string | null;
+  thumbnail: string | null;
+  subscriberCount: number;
+  videoCount: number;
+  totalViews: number;
+  averageViews: number;
+  medianViews: number;
+  uploadsPerMonth: number;
+  bestWeekday: string | null;
+  bestHour: number | null;
+  topTags: Array<{ tag: string; count: number }>;
+  keywordIdeas: Array<{ keyword: string; demand: number; competition: number; score: number }>;
+  health: { score: number; notes: string[] };
+  videos: VideoInsight[];
+  source: 'api-key' | 'oauth' | 'scrape';
+}
+
+export interface TranscriptLine {
+  startSec: number;
+  text: string;
+}
+
+export interface TranscriptResult {
+  videoId: string;
+  language: string | null;
+  available: boolean;
+  lines: TranscriptLine[];
+  text: string;
+  srt: string;
+  source: 'captions' | 'unavailable';
+}

@@ -46,6 +46,34 @@ router.post('/analyze-channel', authenticate, youtubeController.analyzeChannel);
 
 /**
  * @swagger
+ * /youtube/insights:
+ *   post:
+ *     summary: vidIQ uslubidagi kanal tahlili (kanal ID / @handle / havola)
+ *     tags: [YouTube]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Kanal insightlari
+ */
+router.post('/insights', authenticate, youtubeController.channelInsights);
+
+/**
+ * @swagger
+ * /youtube/transcript/{videoId}:
+ *   get:
+ *     summary: Video to'liq matni (subtitr)
+ *     tags: [YouTube]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Transkript
+ */
+router.get('/transcript/:videoId', authenticate, youtubeController.videoTranscript);
+
+/**
+ * @swagger
  * /youtube/callback:
  *   get:
  *     summary: YouTube OAuth callback

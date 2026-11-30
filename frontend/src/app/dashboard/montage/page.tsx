@@ -21,6 +21,7 @@ import { ACCENTS } from '@/components/dashboard/accents';
 import { useSettings } from '@/context/SettingsContext';
 import { getUI } from '@/lib/i18n';
 import { loadProjects, loadScenes, totalDuration, totalFrames, FRAME_SECONDS, type Project, type Scene } from '@/lib/projects';
+import RemotionPreview, { type MontageFrameItem } from '@/components/montage/RemotionPreview';
 
 const YELLOW = ACCENTS.violet;
 
@@ -73,6 +74,29 @@ export default function MontagePage() {
 
   const sceneDur = FRAME_SECONDS;
 
+  /** Preview uchun kadrlar (har 6s) */
+  const montageFrames: MontageFrameItem[] = useMemo(() => {
+    const items: MontageFrameItem[] = [];
+    let acc = 0;
+    let globalNum = 1;
+    for (const sc of scenes) {
+      for (const f of sc.frames ?? []) {
+        items.push({
+          num: globalNum,
+          prompt: f.prompt,
+          src: null,
+          startSec: acc,
+          durationSec: FRAME_SECONDS,
+          sceneNum: sc.num,
+          act: sc.act,
+        });
+        acc += FRAME_SECONDS;
+        globalNum += 1;
+      }
+    }
+    return items;
+  }, [scenes]);
+
   // Playhead
   useEffect(() => {
     if (!playing) return;
@@ -100,6 +124,10 @@ export default function MontagePage() {
     return idx >= 0 ? idx : Math.max(scenes.length - 1, 0);
   }, [time, sceneRanges, total, scenes.length]);
   const activeScene = scenes[activeSceneIndex] ?? null;
+  const activeFrameNum = useMemo(() => {
+    const idx = Math.floor(time / FRAME_SECONDS);
+    return montageFrames[Math.min(idx, Math.max(montageFrames.length - 1, 0))]?.num ?? 1;
+  }, [time, montageFrames]);
 
   const buildVideo = useCallback(async () => {
     if (scenes.length === 0) {
@@ -146,30 +174,16 @@ export default function MontagePage() {
       {/* ── Preview ── */}
       <div className="grid gap-4 lg:grid-cols-[1fr_300px]">
         <div className="card p-4">
-          <div className="scene-preview">
-            {activeScene ? (
-              <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-gradient-to-br from-[#1a1603] to-[#0c0c11]">
-                <Film className="h-9 w-9 text-[#facc15]" />
-                <span className="text-[12px] font-bold uppercase tracking-widest text-[#facc15]">
-                  Sahna {activeScene.num} · {activeScene.act}
-                </span>
-                <span className="max-w-md px-6 text-center text-[11.5px] text-[var(--text-tertiary)] line-clamp-2">
-                  {activeScene.voiceText}
-                </span>
-                {subscribeReminder &&
-                  reminderTimes.some((rt) => Math.abs(rt - time) < 1) && (
-                    <span className="rounded-full bg-red-600 px-4 py-1.5 text-[11px] font-extrabold text-white">
-                      OBUNA BO&apos;LING 🔔
-                    </span>
-                  )}
-              </div>
-            ) : (
-              <div className="flex flex-col items-center gap-2">
-                <Film className="h-8 w-8 text-[#3f3f46]" />
-                <span className="text-[12px] font-semibold text-[var(--text-tertiary)]">Sahnalar yaratilmagan</span>
-              </div>
-            )}
-          </div>
+          <RemotionPreview
+            frames={montageFrames}
+            aspectRatio={(project?.format ?? '16:9') as '16:9' | '9:16' | '1:1' | '4:5'}
+            subscribeReminder={subscribeReminder}
+            musicFileName={musicFileName}
+            musicEnabled={musicEnabled}
+            subtitles
+            title={project?.title}
+            onTimeUpdate={(sec) => setTime(sec)}
+          />
 
           {/* Playback */}
           <div className="mt-3 flex items-center gap-3">
@@ -268,17 +282,18 @@ export default function MontagePage() {
             <div className="timeline-row">
               <div className="timeline-label">Sahnalar</div>
               <div className="timeline-blocks">
-                {scenes.length === 0 && <div className="timeline-block flex-1">—</div>}
-                {scenes.map((s) => (
+                {montageFrames.length === 0 && <div className="timeline-block flex-1">—</div>}
+                {montageFrames.map((f, i) => (
                   <div
-                    key={s.id}
-                    className={`timeline-block flex-1 cursor-pointer ${
-                      s.num === activeSceneIndex + 1 ? '!border-[#facc15] !text-[#facc15]' : ''
+                    key={`${f.num}-${i}`}
+                    className={`timeline-block cursor-pointer ${
+                      f.num === activeFrameNum ? '!border-[#facc15] !text-[#facc15]' : ''
                     }`}
-                    onClick={() => setTime(sceneRanges[s.num - 1]?.start ?? 0)}
-                    title={`Sahna ${s.num} · ${s.frames?.length ?? 1} kadr`}
+                    style={{ flex: 1 }}
+                    onClick={() => setTime(f.startSec)}
+                    title={`Sahna ${f.sceneNum} · kadr #${String(f.num).padStart(2, '0')} · ${FRAME_SECONDS}s`}
                   >
-                    {s.num}
+                    {f.num}
                   </div>
                 ))}
               </div>
@@ -290,7 +305,7 @@ export default function MontagePage() {
                 <Volume2 className="h-3 w-3" /> Ovoz
               </div>
               <div className="timeline-blocks">
-                {scenes.length === 0 && <div className="timeline-block voice flex-1">—</div>}
+                {montageFrames.length === 0 && <div className="timeline-block voice flex-1">—</div>}
                 {scenes.map((s) => (
                   <div
                     key={s.id}

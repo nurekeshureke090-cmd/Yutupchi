@@ -10,6 +10,7 @@
     "type-check": "tsc --noEmit"
   },
   "dependencies": {
+    "@remotion/player": "^4.0.548",
     "clsx": "^2.1.1",
     "dompurify": "^3.2.4",
     "edge-tts-universal": "^1.4.0",
@@ -19,7 +20,8 @@
     "next": "^15.3.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
-    "react-hot-toast": "^2.6.0"
+    "react-hot-toast": "^2.6.0",
+    "remotion": "^4.0.548"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.3.0",

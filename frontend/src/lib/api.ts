@@ -22,6 +22,8 @@ import type {
   YouTubeVideo,
   Niche,
   ChannelAnalysisResponse,
+  ChannelInsight,
+  TranscriptResult,
   ResearchResult,
   AIAnalysisResponse,
   VideoIdeasResponse,
@@ -317,6 +319,22 @@ export const youtubeApi = {
   /** POST /youtube/analyze-channel — kanal statistikasi asosida AI yo'nalish tavsiyasi */
   async analyzeChannel(): Promise<ChannelAnalysisResponse> {
     return apiFetch<ChannelAnalysisResponse>('/youtube/analyze-channel', { method: 'POST' }, API_BASE, 180_000);
+  },
+
+  /** POST /youtube/insights — vidIQ uslubidagi kanal tahlili (ID / @handle / havola) */
+  async insights(channel: string, limit = 20): Promise<ChannelInsight> {
+    return apiFetch<ChannelInsight>(
+      '/youtube/insights',
+      { method: 'POST', body: JSON.stringify({ channel, limit }) },
+      API_BASE,
+      120_000,
+    );
+  },
+
+  /** GET /youtube/transcript/:videoId — video to'liq matni */
+  async transcript(videoId: string, lang?: string): Promise<TranscriptResult> {
+    const qs = lang ? `?lang=${encodeURIComponent(lang)}` : '';
+    return apiFetch<TranscriptResult>(`/youtube/transcript/${videoId}${qs}`, {}, API_BASE, 90_000);
   },
 };
 

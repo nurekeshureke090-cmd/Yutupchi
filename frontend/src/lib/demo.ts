@@ -744,6 +744,87 @@ export function demoRespond(method: string, endpoint: string, body?: unknown): u
   if (key === 'GET /youtube/stats') return wait(600).then(() => demoStats);
   if (key.startsWith('GET /youtube/videos')) return wait(700).then(() => demoVideos);
   if (key === 'GET /youtube/connect') return { authUrl: '/dashboard/youtube?youtube=demo', state: 'demo' };
+  if (key === 'POST /youtube/insights') {
+    return wait(1400).then(() => {
+      const vid = (i: number) => `demo${i}`;
+      const views = [482000, 391000, 268000, 94000, 61000, 52000, 41000, 38000, 22000, 18000];
+      const videos = views.map((v, i) => ({
+        id: vid(i + 1),
+        title: demoVideos[i % demoVideos.length]!.title,
+        description: '',
+        thumbnail: '',
+        publishedAt: new Date(Date.now() - i * 7 * 86400_000).toISOString(),
+        durationSec: 600 + i * 30,
+        durationText: `${10 + Math.round(i / 2)}:${String((i * 7) % 60).padStart(2, '0')}`,
+        viewCount: v,
+        likeCount: Math.round(v * 0.06),
+        commentCount: Math.round(v * 0.006),
+        viewsPerDay: Math.round(v / (7 * (i + 1))),
+        viewsToSubs: Number(((v / 128400) * 100).toFixed(1)),
+        outlier: Number((v / 45000).toFixed(2)),
+        tags: ['tarix', 'sirlar', 'markaziy osiyo', 'hujjat'].slice(0, 4 - (i % 3)),
+        titleHooks: i % 2 === 0 ? ['savol', 'raqam'] : ['kuchli so\u2019z'],
+        flags: v / 45000 >= 3 ? ['outlier', 'yuqori engagement'] : [],
+        url: `https://youtube.com/watch?v=${vid(i + 1)}`,
+      }));
+      return {
+        channelId: 'UCnurauto_demo',
+        channelName: demoChannel.channelName,
+        handle: demoChannel.channelHandle,
+        thumbnail: null,
+        subscriberCount: demoChannel.subscriberCount,
+        videoCount: 87,
+        totalViews: 9432100,
+        averageViews: 147000,
+        medianViews: 56000,
+        uploadsPerMonth: 3.2,
+        bestWeekday: 'payshanba',
+        bestHour: 17,
+        topTags: [
+          { tag: 'tarix', count: 9 },
+          { tag: 'sirlar', count: 7 },
+          { tag: 'hujjat', count: 5 },
+          { tag: 'markaziy osiyo', count: 4 },
+        ],
+        keywordIdeas: [
+          { keyword: 'ipak yo\u2019li', demand: 82, competition: 41, score: 66 },
+          { keyword: 'amur temir', demand: 71, competition: 28, score: 72 },
+          { keyword: 'sirli hujjat', demand: 64, competition: 35, score: 60 },
+          { keyword: 'qadimiy shahar', demand: 58, competition: 22, score: 68 },
+        ],
+        health: {
+          score: 68,
+          notes: [
+            'Yuklash ritmi past: ~3.2 video/oy',
+            '2 ta outlier video (medianadan 3x+)',
+            'Ko\u2019p videolarda tag kam (8 tadan kam)',
+            'Sarlavhalarda hook patternlar bor',
+          ],
+        },
+        videos,
+        source: 'api-key',
+      };
+    });
+  }
+
+  if (key.startsWith('GET /youtube/transcript/')) {
+    return wait(900).then(() => ({
+      videoId: key.split('/').pop() ?? 'demo',
+      language: 'uz',
+      available: true,
+      lines: [
+        { startSec: 0, text: "Bu video tarixiy voqea haqida. Hammasi o'tgan asrning boshlarida boshlangan." },
+        { startSec: 6, text: "Shahar darvozasi oldida bir savdogar turardi va u hech kimga aytmagan siri bor edi." },
+        { startSec: 12, text: 'Keyingi kunlarda voqealar tezlasha bordi va hujjatlar yopildi.' },
+        { startSec: 18, text: "Yillar o'tib arxivdan bitta varaq topildi — bu butun hikoyani o'zgartirdi." },
+      ],
+      text:
+        "Bu video tarixiy voqea haqida. Hammasi o'tgan asrning boshlarida boshlangan. Shahar darvozasi oldida bir savdogar turardi va u hech kimga aytmagan siri bor edi. Keyingi kunlarda voqealar tezlashdi.",
+      srt: '1\n00:00:00,000 --> 00:00:06,000\nBu video tarixiy voqea haqida.\n',
+      source: 'captions',
+    }));
+  }
+
   if (key === 'POST /youtube/analyze-channel') {
     return wait(1800).then(() => ({
       channel: {

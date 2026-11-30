@@ -10,12 +10,15 @@ import { logger } from "../../utils/logger.js";
 import { config } from "../../config/index.js";
 import { VideoUploadSchema, AnalyticsSchema, CHANNEL_ANALYSIS_TOPICS, type ChannelAnalysisInput } from "./youtube.types.js";
 import { GeminiClient } from "../ai/gemini.client.js";
+import { YouTubeInsightsService } from "./youtube-insights.service.js";
 import { isYouTubeSessionUrl } from "./youtube.session-url.js";
 
 const youtubeService = new YouTubeService();
 const youtubeOAuth = new YouTubeOAuth();
 
 // Kanal tahlili uchun Gemini (AI kaliti bo'lmasa xato qaytadi, UI ishlayveradi)
+const insightsService = new YouTubeInsightsService();
+
 const analysisGemini = new GeminiClient({
   apiKey: process.env.GEMINI_API_KEY || "",
   model: process.env.MODEL || "gemini-2.5-flash",
@@ -663,6 +666,70 @@ export class YouTubeController {
         return;
       }
       res.status(500).json({ success: false, message: "Channel analysis failed. Please try again." });
+    }
+  };
+
+  /**
+   * POST /youtube/insights
+   * vidIQ uslubidagi kanal tahlili — kanal ID, @handle yoki havola orqali.
+   */
+  channelInsights: RequestHandler = async (
+    req: Request,
+    res: Response,
+    _next: NextFunction,
+  ): Promise<void> => {
+    try {
+      const user = (req as any).user;
+      if (!user) {
+        res.status(401).json({ success: false, message: "Authentication required" });
+        return;
+      }
+
+      const channelInput = String((req.body as { channel?: string })?.channel ?? "").trim();
+      const limit = Math.max(5, Math.min(50, Number((req.body as { limit?: number })?.limit ?? 20)));
+
+      if (!channelInput) {
+        res.status(400).json({ success: false, message: "Kanal ID, @handle yoki havola kiriting" });
+        return;
+      }
+
+      const insight = await insightsService.channelInsight(channelInput, limit);
+      res.status(200).json({ success: true, data: insight });
+    } catch (error) {
+      logger.error("Channel insights error:", error);
+      const message = error instanceof Error ? error.message : "Channel insights failed";
+      res.status(400).json({ success: false, message });
+    }
+  };
+
+  /**
+   * GET /youtube/transcript/:videoId?lang=uz
+   * Video to'liq matni (subtitr) — kalit kerak emas.
+   */
+  videoTranscript: RequestHandler = async (
+    req: Request,
+    res: Response,
+    _next: NextFunction,
+  ): Promise<void> => {
+    try {
+      const user = (req as any).user;
+      if (!user) {
+        res.status(401).json({ success: false, message: "Authentication required" });
+        return;
+      }
+
+      const videoId = String(req.params.videoId ?? "").trim();
+      if (!videoId) {
+        res.status(400).json({ success: false, message: "videoId kerak" });
+        return;
+      }
+
+      const lang = typeof req.query.lang === "string" ? req.query.lang : undefined;
+      const result = await insightsService.transcript(videoId, lang);
+      res.status(200).json({ success: true, data: result });
+    } catch (error) {
+      logger.error("Transcript error:", error);
+      res.status(500).json({ success: false, message: "Transcript failed" });
     }
   };
 }

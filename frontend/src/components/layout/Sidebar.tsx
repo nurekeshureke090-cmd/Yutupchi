@@ -26,6 +26,7 @@ import {
   Crown,
   Layers,
   Film,
+  BarChart3,
 } from 'lucide-react';
 
 type CheckKey = 'youtube' | 'research' | 'analysis' | 'ideas' | 'script' | 'thumbnail' | 'voiceover' | 'image' | 'video' | 'upload';
@@ -91,6 +92,7 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
       items: [
         { href: '/dashboard/youtube', label: 'YouTube', icon: Video, checkKey: 'youtube' },
         { href: '/dashboard/research', label: 'Tadqiqot', icon: Search, checkKey: 'research' },
+        { href: '/dashboard/insights', label: 'Kanal tahlili', icon: BarChart3 },
         { href: '/dashboard/analysis', label: 'AI Tahlil', icon: BrainCircuit, checkKey: 'analysis' },
         { href: '/dashboard/ideas', label: "Video g'oyalar", icon: Lightbulb, checkKey: 'ideas' },
       ],
