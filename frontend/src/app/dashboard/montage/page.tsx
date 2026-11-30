@@ -1,0 +1,428 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { motion } from 'framer-motion';
+import toast from 'react-hot-toast';
+import {
+  Play,
+  Pause,
+  Loader2,
+  Music,
+  UploadCloud,
+  Film,
+  Volume2,
+  Captions,
+  ArrowUpRight,
+  Download,
+  Clock,
+} from 'lucide-react';
+import StepHeader from '@/components/dashboard/StepHeader';
+import { ACCENTS } from '@/components/dashboard/accents';
+import { useSettings } from '@/context/SettingsContext';
+import { getUI } from '@/lib/i18n';
+import { loadProjects, loadScenes, type Project, type Scene } from '@/lib/projects';
+
+const YELLOW = ACCENTS.violet;
+
+type Tab = 'scenes' | 'audio' | 'subtitles' | 'export';
+
+function fmt(sec: number) {
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+export default function MontagePage() {
+  const { language, workingFolder, musicEnabled, setMusicEnabled, musicFileName, setMusicFileName, subscribeReminder, setSubscribeReminder } =
+    useSettings();
+  const t = getUI(language);
+
+  const [tab, setTab] = useState<Tab>('scenes');
+  const [project, setProject] = useState<Project | null>(null);
+  const [scenes, setScenes] = useState<Scene[]>([]);
+  const [playing, setPlaying] = useState(false);
+  const [time, setTime] = useState(0);
+  const [building, setBuilding] = useState(false);
+  const [built, setBuilt] = useState(false);
+
+  useEffect(() => {
+    const list = loadProjects();
+    let id = '';
+    try {
+      id = sessionStorage.getItem('nurauto_project_id') ?? '';
+    } catch {}
+    const p = list.find((x) => x.id === id) ?? list[0] ?? null;
+    setProject(p);
+    if (p) setScenes(loadScenes(p.id));
+  }, []);
+
+  /** Har sahna ~9 sekund deb hisoblanadi */
+  const sceneDur = 9;
+  const total = Math.max(scenes.length * sceneDur, 0);
+
+  // Playhead
+  useEffect(() => {
+    if (!playing) return;
+    const timer = setInterval(() => {
+      setTime((prev) => {
+        if (prev + 0.25 >= total) {
+          setPlaying(false);
+          return total;
+        }
+        return prev + 0.25;
+      });
+    }, 250);
+    return () => clearInterval(timer);
+  }, [playing, total]);
+
+  /** Subscribe eslatma vaqtlari — video o'rtasida ikki marta */
+  const reminderTimes = useMemo(() => {
+    if (total <= 0) return [];
+    return [Math.round(total * 0.42), Math.round(total * 0.68)];
+  }, [total]);
+
+  const activeSceneIndex = total > 0 ? Math.min(Math.floor(time / sceneDur), Math.max(scenes.length - 1, 0)) : 0;
+  const activeScene = scenes[activeSceneIndex] ?? null;
+
+  const buildVideo = useCallback(async () => {
+    if (scenes.length === 0) {
+      toast.error('Sahnalar yo\'q — avval sahna rejasini tuzing');
+      return;
+    }
+    setBuilding(true);
+    await new Promise((r) => setTimeout(r, 2200));
+    setBuilding(false);
+    setBuilt(true);
+    toast.success(`Video yig'ildi va ${workingFolder || 'ishchi papka'}ga saqlandi`);
+  }, [scenes.length, workingFolder]);
+
+  const tabs: Array<{ id: Tab; label: string }> = [
+    { id: 'scenes', label: t.sceneList },
+    { id: 'audio', label: t.audio },
+    { id: 'subtitles', label: t.subtitles },
+    { id: 'export', label: t.exportTab },
+  ];
+
+  return (
+    <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-5">
+      <StepHeader
+        kicker="MONTAJ"
+        step="04"
+        color={YELLOW}
+        title={project?.title ?? 'Montaj'}
+        desc="Timeline montaj: sahnalar, ovoz, musiqa, SFX va subtitrlar bir joyda."
+        actions={
+          <button type="button" onClick={() => setTab('export')} className="btn-yellow inline-flex items-center gap-2">
+            {t.toExport} <ArrowUpRight className="h-4 w-4" />
+          </button>
+        }
+      />
+
+      <div className="timeline-tabs">
+        {tabs.map((tb) => (
+          <button key={tb.id} type="button" onClick={() => setTab(tb.id)} className={`timeline-tab ${tab === tb.id ? 'active' : ''}`}>
+            {tb.label}
+          </button>
+        ))}
+      </div>
+
+      {/* ── Preview ── */}
+      <div className="grid gap-4 lg:grid-cols-[1fr_300px]">
+        <div className="card p-4">
+          <div className="scene-preview">
+            {activeScene ? (
+              <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-gradient-to-br from-[#1a1603] to-[#0c0c11]">
+                <Film className="h-9 w-9 text-[#facc15]" />
+                <span className="text-[12px] font-bold uppercase tracking-widest text-[#facc15]">
+                  Sahna {activeScene.num} · {activeScene.act}
+                </span>
+                <span className="max-w-md px-6 text-center text-[11.5px] text-[var(--text-tertiary)] line-clamp-2">
+                  {activeScene.voiceText}
+                </span>
+                {subscribeReminder &&
+                  reminderTimes.some((rt) => Math.abs(rt - time) < 1) && (
+                    <span className="rounded-full bg-red-600 px-4 py-1.5 text-[11px] font-extrabold text-white">
+                      OBUNA BO&apos;LING 🔔
+                    </span>
+                  )}
+              </div>
+            ) : (
+              <div className="flex flex-col items-center gap-2">
+                <Film className="h-8 w-8 text-[#3f3f46]" />
+                <span className="text-[12px] font-semibold text-[var(--text-tertiary)]">Sahnalar yaratilmagan</span>
+              </div>
+            )}
+          </div>
+
+          {/* Playback */}
+          <div className="mt-3 flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setPlaying((p) => !p)}
+              disabled={total === 0}
+              className="grid h-9 w-9 place-items-center rounded-full bg-[#facc15] text-[#0c0c11] disabled:opacity-40"
+            >
+              {playing ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+            </button>
+            <span className="font-mono text-[11.5px] text-[var(--text-secondary)]">
+              {fmt(time)} / {fmt(total)}
+            </span>
+            <input
+              type="range"
+              min={0}
+              max={Math.max(total, 1)}
+              step={0.25}
+              value={time}
+              onChange={(e) => setTime(Number(e.target.value))}
+              className="flex-1 accent-[#facc15]"
+            />
+          </div>
+        </div>
+
+        {/* O'ng: musiqa / eksport sozlamalari */}
+        <div className="space-y-4">
+          <div className="card space-y-3">
+            <p className="field-label inline-flex items-center gap-1.5">
+              <Music className="h-3 w-3" /> {t.music}
+            </p>
+            <p className="text-[11.5px] text-[var(--text-tertiary)]">
+              {musicFileName ? musicFileName : "Fon musiqasi bo'sh — \"Fayl faollashtirish\" bilan o'z musiqangizni yuklang"}
+            </p>
+            <div className="flex items-center gap-2">
+              <label className="btn-ghost-dark inline-flex flex-1 cursor-pointer items-center justify-center gap-2 text-[12px]">
+                <UploadCloud className="h-3.5 w-3.5" /> {t.enableMusic}
+                <input
+                  type="file"
+                  accept="audio/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) {
+                      setMusicFileName(f.name);
+                      setMusicEnabled(true);
+                      toast.success(`${f.name} qo'shildi — ovoz ostida past ovozda avto qo'yiladi`);
+                    }
+                  }}
+                />
+              </label>
+              <button
+                type="button"
+                onClick={() => setMusicEnabled(!musicEnabled)}
+                className={`toggle ${musicEnabled ? 'on' : ''}`}
+                aria-label="Musiqa yoqish"
+              />
+            </div>
+            <p className="text-[10.5px] text-[var(--text-tertiary)]">{t.musicHint}</p>
+          </div>
+
+          <div className="card flex items-center justify-between gap-3">
+            <div>
+              <p className="text-[12px] font-bold text-white">{t.subscribeReminder}</p>
+              <p className="text-[10.5px] text-[var(--text-tertiary)]">{t.subscribeHint}</p>
+              {subscribeReminder && reminderTimes.length > 0 && (
+                <p className="mt-1 font-mono text-[10.5px] text-[#facc15]">
+                  {fmt(reminderTimes[0] ?? 0)} va {fmt(reminderTimes[1] ?? 0)}
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setSubscribeReminder(!subscribeReminder)}
+              className={`toggle ${subscribeReminder ? 'on' : ''}`}
+              aria-label="Obuna eslatmasi"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* ── Timeline ── */}
+      <div className="card overflow-x-auto">
+        <div className="timeline-track min-w-[640px]">
+          <div className="relative pl-[98px]">
+            <div className="playhead" style={{ left: `${98 + (total ? (time / total) * (100 - 100 * (98 / 640)) : 0)}px` }} />
+            {/* vaqt belgilari */}
+            <div className="flex justify-between pb-2 text-[10px] font-mono text-[var(--text-tertiary)]">
+              {[0, 0.25, 0.5, 0.75, 1].map((p) => (
+                <span key={p}>{fmt(total * p)}</span>
+              ))}
+            </div>
+
+            {/* Sahnalar */}
+            <div className="timeline-row">
+              <div className="timeline-label">Sahnalar</div>
+              <div className="timeline-blocks">
+                {scenes.length === 0 && <div className="timeline-block flex-1">—</div>}
+                {scenes.map((s) => (
+                  <div
+                    key={s.id}
+                    className={`timeline-block flex-1 cursor-pointer ${
+                      s.num === activeSceneIndex + 1 ? '!border-[#facc15] !text-[#facc15]' : ''
+                    }`}
+                    onClick={() => setTime((s.num - 1) * sceneDur)}
+                  >
+                    {s.num}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Ovoz */}
+            <div className="timeline-row">
+              <div className="timeline-label inline-flex items-center gap-1">
+                <Volume2 className="h-3 w-3" /> Ovoz
+              </div>
+              <div className="timeline-blocks">
+                {scenes.length === 0 && <div className="timeline-block voice flex-1">—</div>}
+                {scenes.map((s) => (
+                  <div
+                    key={s.id}
+                    className="timeline-block voice flex-1"
+                    style={{
+                      backgroundImage:
+                        'repeating-linear-gradient(90deg, rgba(250,204,21,0.55) 0 2px, transparent 2px 5px)',
+                      backgroundSize: '100% 55%',
+                      backgroundPosition: 'center',
+                      backgroundRepeat: 'no-repeat',
+                    }}
+                    title={s.voiceText.slice(0, 80)}
+                  >
+                    〰
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Musiqa */}
+            <div className="timeline-row">
+              <div className="timeline-label inline-flex items-center gap-1">
+                <Music className="h-3 w-3" /> Musiqa
+              </div>
+              <div className="timeline-blocks">
+                {musicEnabled && musicFileName ? (
+                  <div className="timeline-block music flex-1">🎵 {musicFileName}</div>
+                ) : (
+                  <div className="timeline-block flex-1 opacity-50">bo&apos;sh</div>
+                )}
+              </div>
+            </div>
+
+            {/* SFX */}
+            <div className="timeline-row">
+              <div className="timeline-label">SFX</div>
+              <div className="timeline-blocks">
+                {scenes.length > 0 ? (
+                  scenes.slice(0, 4).map((s) => (
+                    <div key={s.id} className="timeline-block flex-1 opacity-70">
+                      fx
+                    </div>
+                  ))
+                ) : (
+                  <div className="timeline-block flex-1 opacity-50">—</div>
+                )}
+              </div>
+            </div>
+
+            {/* Subtitrlar */}
+            <div className="timeline-row border-b-0">
+              <div className="timeline-label inline-flex items-center gap-1">
+                <Captions className="h-3 w-3" /> Subtitr
+              </div>
+              <div className="timeline-blocks">
+                {scenes.length === 0 && <div className="timeline-block sub flex-1">—</div>}
+                {scenes.map((s) => (
+                  <div key={s.id} className="timeline-block sub flex-1 truncate px-2 text-[10px]" title={s.voiceText}>
+                    {s.voiceText.slice(0, 26) || '—'}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* ── Tab kontenti ── */}
+      {tab === 'audio' && (
+        <div className="card space-y-3">
+          <p className="text-[13px] font-bold text-white">Audio trek</p>
+          <p className="text-[12px] text-[var(--text-tertiary)]">
+            Ovoz har sahna uchun alohida yoziladi va bo&apos;lak-bo&apos;lak generatsiya qilinadi. Ovoz yaratishni Ovoz studiyasida bajaring.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              window.location.href = '/dashboard/audio';
+            }}
+            className="btn btn-secondary inline-flex items-center gap-2"
+          >
+            Ovoz studiyasi <ArrowUpRight className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      {tab === 'subtitles' && (
+        <div className="card space-y-2">
+          <p className="text-[13px] font-bold text-white">Avtomatik subtitrlar</p>
+          <p className="text-[12px] text-[var(--text-tertiary)]">
+            Subtitrlar ovoz matnidan avtomatik hosil qilinadi ({scenes.length} ta bo&apos;lak). Farqlanish uchun qo&apos;shilgan imkoniyat.
+          </p>
+          <div className="max-h-56 space-y-1 overflow-y-auto rounded-xl bg-[#0c0c11] p-3 font-mono text-[11px] text-[var(--text-secondary)]">
+            {scenes.length === 0 && <p className="text-[var(--text-tertiary)]">Subtitrlar yo&apos;q</p>}
+            {scenes.map((s) => (
+              <p key={s.id}>
+                <span className="text-[#facc15]">
+                  {fmt((s.num - 1) * sceneDur)} → {fmt(s.num * sceneDur)}
+                </span>{' '}
+                {s.voiceText.slice(0, 90)}
+              </p>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {tab === 'export' && (
+        <div className="card space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <p className="text-[11px] font-extrabold uppercase tracking-widest text-[var(--text-tertiary)]">{t.totalDuration}</p>
+              <p className="font-mono text-[26px] font-extrabold text-white inline-flex items-center gap-2">
+                <Clock className="h-5 w-5 text-[#facc15]" /> {fmt(total)}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={buildVideo}
+              disabled={building}
+              className="btn-yellow inline-flex items-center gap-2 disabled:opacity-60"
+            >
+              {building ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+              {building ? 'Yig\'ilmoqda…' : t.assembleVideo}
+            </button>
+          </div>
+          <div className="rounded-xl border border-[#232329] bg-[#0c0c11] p-3 text-[11.5px] text-[var(--text-tertiary)]">
+            {t.savedToFolder}: <span className="font-mono text-[#facc15]">{workingFolder || '/NurAuto/Loyihalar'}</span>
+            <br />
+            Qolganini YouTube&apos;ga yuklash mumkin.
+          </div>
+          {built && (
+            <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-3 text-[12px] font-semibold text-emerald-300">
+              ✓ Video tayyor · {fmt(total)} · {scenes.length} sahna
+              {subscribeReminder ? ` · subscribe eslatmasi ${fmt(reminderTimes[0] ?? 0)} va ${fmt(reminderTimes[1] ?? 0)}` : ''}
+            </div>
+          )}
+          <label className="flex items-center justify-between gap-3 rounded-xl border border-[#232329] p-3">
+            <div>
+              <p className="text-[12px] font-bold text-white">{t.subscribeReminder}</p>
+              <p className="text-[10.5px] text-[var(--text-tertiary)]">{t.subscribeHint}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSubscribeReminder(!subscribeReminder)}
+              className={`toggle ${subscribeReminder ? 'on' : ''}`}
+              aria-label="Obuna eslatmasi"
+            />
+          </label>
+        </div>
+      )}
+    </motion.div>
+  );
+}
