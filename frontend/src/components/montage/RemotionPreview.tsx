@@ -26,6 +26,8 @@ export interface MontageFrameItem {
   /** Qaysi sahnaga tegishli */
   sceneNum: number;
   act?: string;
+  /** Ovoz matni bo'lagi — huashu-motion filmida ekranga chiqadi */
+  voiceText?: string;
 }
 
 export interface MontageCompositionProps {

@@ -27,10 +27,11 @@ import { getUI } from '@/lib/i18n';
 import { loadProjects, loadScenes, totalDuration, totalFrames, FRAME_SECONDS, type Project, type Scene } from '@/lib/projects';
 import RemotionPreview, { type MontageFrameItem } from '@/components/montage/RemotionPreview';
 import { useMp4Export, saveBlobToFolder, formatBytes, formatEta } from '@/components/montage/useMp4Export';
+import HuashuMotionPanel from '@/components/montage/HuashuMotionPanel';
 
 const YELLOW = ACCENTS.violet;
 
-type Tab = 'scenes' | 'audio' | 'subtitles' | 'export';
+type Tab = 'scenes' | 'audio' | 'subtitles' | 'huashu' | 'export';
 
 function fmt(sec: number) {
   const m = Math.floor(sec / 60);
@@ -91,6 +92,7 @@ export default function MontagePage() {
         items.push({
           num: globalNum,
           prompt: f.prompt,
+          voiceText: sc.voiceText,
           src: null,
           startSec: acc,
           durationSec: FRAME_SECONDS,
@@ -183,6 +185,7 @@ export default function MontagePage() {
     { id: 'scenes', label: t.sceneList },
     { id: 'audio', label: t.audio },
     { id: 'subtitles', label: t.subtitles },
+    { id: 'huashu', label: 'huashu-motion' },
     { id: 'export', label: t.exportTab },
   ];
 
@@ -447,6 +450,26 @@ export default function MontagePage() {
               </p>
             ))}
           </div>
+        </div>
+      )}
+
+      {tab === 'huashu' && (
+        <div className="card space-y-4">
+          <HuashuMotionPanel
+            title={project?.title ?? 'NurAuto film'}
+            format={aspectRatio}
+            frames={montageFrames.map((f) => ({
+              num: f.num,
+              prompt: f.prompt,
+              startSec: f.startSec,
+              durationSec: f.durationSec,
+              act: f.act,
+              voiceText: f.voiceText,
+            }))}
+            scriptText={project?.scriptText}
+            subscribeReminder={subscribeReminder}
+            channel="NurAuto"
+          />
         </div>
       )}
 
