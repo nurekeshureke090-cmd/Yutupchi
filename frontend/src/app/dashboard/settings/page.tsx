@@ -274,7 +274,72 @@ export default function SettingsPage() {
                     autoComplete="off"
                   />
                   {c.key === 'youtubeApiKey' && (
-                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <div className="mt-2 space-y-2">
+                      <details className="rounded-lg border border-[#232329] bg-[#0c0c11] px-2.5 py-2 text-[11px] text-[var(--text-tertiary)]">
+                        <summary className="cursor-pointer font-bold text-[#facc15]">
+                          Kalitni qayerdan olaman? (3 daqiqa, bepul)
+                        </summary>
+                        <ol className="mt-2 list-decimal space-y-1 pl-4 leading-relaxed">
+                          <li>
+                            1.{' '}
+                            <a
+                              href="https://console.cloud.google.com/projectcreate"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-[#facc15] underline"
+                            >
+                              Yangi Google Cloud loyihasi
+                            </a>{' '}
+                            yarating (nom: <code className="font-mono">nurauto</code>).
+                          </li>
+                          <li>
+                            2.{' '}
+                            <a
+                              href="https://console.cloud.google.com/apis/library/youtube.googleapis.com"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-[#facc15] underline"
+                            >
+                              YouTube Data API v3
+                            </a>{' '}
+                            → <b className="text-white">Enable</b>.
+                          </li>
+                          <li>
+                            3.{' '}
+                            <a
+                              href="https://console.cloud.google.com/apis/credentials"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-[#facc15] underline"
+                            >
+                              Credentials
+                            </a>{' '}
+                            → <b className="text-white">Create credentials</b> → <b className="text-white">API key</b>.
+                          </li>
+                          <li>
+                            4. Kalit <code className="font-mono">AIza…</code> bilan boshlanadi — shu yerga qo&apos;ying va
+                            &laquo;Kalitni tekshirish&raquo;ni bosing.
+                          </li>
+                          <li>
+                            5. <b className="text-white">Cheklash:</b> key sozlamalarida API restrictions → YouTube Data API
+                            v3 (kalit o&apos;g&apos;irlansa ham boshqa joyda ishlamaydi).
+                          </li>
+                        </ol>
+                        <p className="mt-1.5">
+                          Bepul kvota: kuniga <b className="text-white">10 000 birlik</b> (kanal tahlili ~3 birlik / video).
+                          Gemini kaliti esa{' '}
+                          <a
+                            href="https://aistudio.google.com/apikey"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[#facc15] underline"
+                          >
+                            aistudio.google.com/apikey
+                          </a>{' '}
+                          dan olinadi (AI tahlil, ssenariy uchun).
+                        </p>
+                      </details>
+                      <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={async () => {
@@ -311,6 +376,7 @@ export default function SettingsPage() {
                       >
                         Kalit olish ↗
                       </a>
+                      </div>
                     </div>
                   )}
                 </div>
