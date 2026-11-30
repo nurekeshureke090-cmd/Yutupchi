@@ -106,7 +106,7 @@ export default function DashboardPage() {
     return list;
   }, [projects, filter, query]);
 
-  const openProject = (p: Project) => {
+  const openProject = (p: Project, target: 'scenes' | 'montage' = 'scenes') => {
     // Pipeline snapshotni sessionStorage'ga yozish (PipelineContext o'qiydi)
     if (p.pipelineSnapshot) {
       Object.entries(p.pipelineSnapshot).forEach(([key, value]) => {
@@ -121,7 +121,7 @@ export default function DashboardPage() {
       sessionStorage.setItem('nurauto_project_title', p.title);
       sessionStorage.setItem('nurauto_project_id', p.id);
     } catch {}
-    router.push('/dashboard/scenes');
+    router.push(target === 'montage' ? '/dashboard/montage' : '/dashboard/scenes');
   };
 
   const deleteProject = (id: string) => {
@@ -213,7 +213,7 @@ export default function DashboardPage() {
                   </div>
                 </div>
                 <div className="flex gap-2">
-                  <button type="button" onClick={() => openProject(p)} className={`project-cta ${isReady ? 'secondary' : ''}`}>
+                  <button type="button" onClick={() => openProject(p, isReady ? 'montage' : 'scenes')} className={`project-cta ${isReady ? 'secondary' : ''}`}>
                     {isReady ? t.redo : t.goMontage}
                   </button>
                   <button
