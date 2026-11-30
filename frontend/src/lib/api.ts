@@ -82,7 +82,12 @@ export function getStoredYouTubeKey(): string {
   }
 }
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4502';
+const RAW_API_URL = process.env.NEXT_PUBLIC_API_URL;
+/**
+ * Production (Vercel): backend shu Next ilovaning ichida (`api/[...path].ts`) ishlaydi,
+ * shuning uchun manzil nisbiy — `/backend`. Bu CORS va domen muammosini yo'q qiladi.
+ */
+const API_BASE = RAW_API_URL && RAW_API_URL.trim() ? RAW_API_URL.trim().replace(/\/$/, '') : '/backend';
 
 /**
  * Base URL for the newer modules (audio, image).
@@ -96,9 +101,26 @@ const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4502';
  * When NEXT_PUBLIC_API_URL already points straight at the backend (local dev on
  * :4502) the prefix is unnecessary and would 404.
  */
-const PROXY_BASE = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(API_BASE)
-  ? API_BASE
-  : `${API_BASE.replace(/\/$/, '')}/api`;
+const IS_LOCAL_API = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(API_BASE);
+
+/**
+ * Bir domenda ishlash (Vercel): frontend va backend bitta manzilda.
+ * `NEXT_PUBLIC_API_URL` bo'sh bo'lsa proksi yo'llari ishlatiladi:
+ *   /backend/*      → Next rewrite → /api/* (Express funksiyasi, prefikssiz)
+ *   /backend/api/*  → Express ildizi (eski `/api/` proksi yo'llari uchun)
+ * Shu tufayli CORS ham, domen sozlash ham kerak emas.
+ */
+const SAME_ORIGIN = IS_LOCAL_API === false && /^\/(?!\/)/.test(API_BASE);
+
+/** Backend ildizi (Express: /auth, /youtube, /settings … — prefikssiz) */
+export const BACKEND_BASE = SAME_ORIGIN ? '' : API_BASE.replace(/\/$/, '');
+
+/** Express yo'llari: bir domenda `/backend`, aks holda backend ildizi */
+export const EXPRESS_BASE = SAME_ORIGIN ? '/backend' : BACKEND_BASE;
+
+/** `/api` proksisi faqat eski nginx domenida kerak (domen + oddiy nginx).
+ *  Bir domenda (Vercel) `PROXY_BASE` = `/backend` — u to'g'ridan-to'g'ri Express ildiziga boradi. */
+const PROXY_BASE = SAME_ORIGIN ? '/backend' : `${BACKEND_BASE}/api`;
 
 /** Absolute URLs and data/blob URIs pass through, backend paths get the proxy base */
 function toMediaUrl(value?: string): string {

@@ -3,7 +3,17 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  /**
+   * Backend bundle (`_backend/bundle.cjs`) runtime'da `require()` bilan yuklanadi,
+   * shuning uchun uni serverless funksiya chiqishiga qo'lda qo'shamiz.
+   */
+  outputFileTracingIncludes: {
+    "/backend/[...path]": ["./_backend/**"],
+  },
   async rewrites() {
+    // Vercel: `/backend/*` ni Next Route Handler (`src/app/backend/[...path]`) ushlaydi —
+    // u Express ilovasini (backend bundle) shu funksiya ichida ishga tushiradi.
+    // Bitta domen, CORS yo'q. Lokal devda esa quyidagi rewrites ishlatiladi.
     if (process.env.VERCEL) return [];
     const backend = "http://localhost:4502";
     return [

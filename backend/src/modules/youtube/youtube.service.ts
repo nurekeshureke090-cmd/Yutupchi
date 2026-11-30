@@ -562,7 +562,7 @@ export class YouTubeService {
    * qaysi davomiylik optimal, keyingi qadamlar.
    */
   async analyzeChannel(
-    gemini: { generateJSON: <T>(system: string, user: string, options?: unknown) => Promise<T> },
+    gemini: { generateJSON: <T>(system: string, user: string, options?: any) => Promise<T> },
     input: ChannelAnalysisInput,
   ): Promise<ChannelAnalysisResult> {
     const videoLines = input.videos

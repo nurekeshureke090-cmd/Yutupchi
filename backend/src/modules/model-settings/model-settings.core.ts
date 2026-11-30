@@ -1,6 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import { logger } from '../../utils/logger.js';
-import { getDatabase } from '../../database/index.js';
+import { getDatabaseSafe } from '../../database/resilient.js';
 import { getSetting, setSetting } from '../../database/settings.js';
 
 const ACTIVE_IMAGE_MODEL_KEY = 'active_image_model';
@@ -13,10 +13,16 @@ export const IMAGE_MODEL_FALLBACK_CHAIN = [
   'gemini-3-pro-image',
 ];
 
+/** DB mavjud bo'lmasa (serverless) — sozlamalar .env dan olinadi */
+function db() {
+  return getDatabaseSafe();
+}
+
 /** DB'da saqlangan aktiv model, bo'lmasa .env yoki default */
 export function getActiveImageModel(): string {
   try {
-    const stored = getSetting(getDatabase(), ACTIVE_IMAGE_MODEL_KEY);
+    const conn = db();
+    const stored = conn ? getSetting(conn, ACTIVE_IMAGE_MODEL_KEY) : null;
     if (stored) return stored;
   } catch (e) {
     logger.warn('Failed to read active image model from DB:', e);
@@ -25,7 +31,12 @@ export function getActiveImageModel(): string {
 }
 
 export function setActiveImageModel(model: string): void {
-  setSetting(getDatabase(), ACTIVE_IMAGE_MODEL_KEY, model);
+  const conn = db();
+  if (!conn) {
+    logger.warn('DB yo‘q — aktiv model faqat joriy jarayonda qo‘llanadi');
+    return;
+  }
+  setSetting(conn, ACTIVE_IMAGE_MODEL_KEY, model);
   logger.info(`Active image model set to: ${model}`);
 }
 

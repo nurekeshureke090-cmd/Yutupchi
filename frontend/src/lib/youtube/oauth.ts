@@ -154,11 +154,14 @@ export function consumeOAuthHash(): { connected: boolean; error: string | null }
  */
 function backendBase(): string {
   const raw = (process.env.NEXT_PUBLIC_API_URL ?? '').trim().replace(/\/$/, '');
-  if (!raw || raw.includes('localhost') || raw.includes('127.0.0.1')) return '';
+  // Env yo'q → backend shu ilova ichida (`/backend` proksisi, Vercel funksiyasi).
+  if (!raw) return '/backend';
   return raw;
 }
 
 export function serverFlowAvailable(): boolean {
+  // Server oqimi uchun client secret backend env'da bo'lishi kerak (`GOOGLE_CLIENT_SECRET`).
+  // Uni brauzerdan bilib bo'lmaydi, shuning uchun mavjudligini backend'ga so'rab aniqlaymiz.
   return Boolean(backendBase() && googleClientId());
 }
 
