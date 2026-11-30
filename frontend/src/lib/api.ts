@@ -21,6 +21,7 @@ import type {
   YouTubeStats,
   YouTubeVideo,
   Niche,
+  ChannelAnalysisResponse,
   ResearchResult,
   AIAnalysisResponse,
   VideoIdeasResponse,
@@ -311,6 +312,11 @@ export const youtubeApi = {
 
   async disconnect(): Promise<void> {
     return apiFetch('/youtube/disconnect');
+  },
+
+  /** POST /youtube/analyze-channel — kanal statistikasi asosida AI yo'nalish tavsiyasi */
+  async analyzeChannel(): Promise<ChannelAnalysisResponse> {
+    return apiFetch<ChannelAnalysisResponse>('/youtube/analyze-channel', { method: 'POST' }, API_BASE, 180_000);
   },
 };
 

@@ -8,11 +8,18 @@ import { YouTubeService } from "./youtube.service.js";
 import { YouTubeOAuth } from "./youtube.oauth.js";
 import { logger } from "../../utils/logger.js";
 import { config } from "../../config/index.js";
-import { VideoUploadSchema, AnalyticsSchema } from "./youtube.types.js";
+import { VideoUploadSchema, AnalyticsSchema, CHANNEL_ANALYSIS_TOPICS, type ChannelAnalysisInput } from "./youtube.types.js";
+import { GeminiClient } from "../ai/gemini.client.js";
 import { isYouTubeSessionUrl } from "./youtube.session-url.js";
 
 const youtubeService = new YouTubeService();
 const youtubeOAuth = new YouTubeOAuth();
+
+// Kanal tahlili uchun Gemini (AI kaliti bo'lmasa xato qaytadi, UI ishlayveradi)
+const analysisGemini = new GeminiClient({
+  apiKey: process.env.GEMINI_API_KEY || "",
+  model: process.env.MODEL || "gemini-2.5-flash",
+});
 
 // YouTube API response types
 interface YouTubeChannelResponse {
@@ -578,4 +585,84 @@ export class YouTubeController {
       subscriberCount: parseInt(statistics.subscriberCount || "0", 10),
     };
   }
+
+  /**
+   * POST /youtube/analyze-channel
+   * Kanalning oxirgi videolari statistikasi asosida AI yo'nalish tavsiyasi.
+   */
+  analyzeChannel: RequestHandler = async (
+    req: Request,
+    res: Response,
+    _next: NextFunction,
+  ): Promise<void> => {
+    try {
+      const user = (req as any).user;
+      if (!user) {
+        res.status(401).json({ success: false, message: "Authentication required" });
+        return;
+      }
+
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(500).json({
+          success: false,
+          message: "AI service is not configured. Please set GEMINI_API_KEY.",
+        });
+        return;
+      }
+
+      // Kanal + videolar (YouTube ulangan bo'lishi shart)
+      const channel = await youtubeService.getChannelStats(Number(user.id ?? user.userId));
+      const videos = await youtubeService.getVideos(Number(user.id ?? user.userId), 20);
+
+      const input: ChannelAnalysisInput = {
+        channelName: channel.channelName ?? "Kanal",
+        subscriberCount: channel.subscribers ?? 0,
+        videos: (Array.isArray(videos) ? videos : []).map((v: any) => ({
+          title: String(v?.title ?? ""),
+          viewCount: Number(v?.viewCount ?? 0),
+          likeCount: Number(v?.likeCount ?? 0),
+          commentCount: Number(v?.commentCount ?? 0),
+          duration: String(v?.duration ?? ""),
+          publishedAt: String(v?.publishedAt ?? ""),
+        })),
+        topics: [...CHANNEL_ANALYSIS_TOPICS],
+      };
+
+      const analysis = await youtubeService.analyzeChannel(analysisGemini, input);
+
+      res.status(200).json({
+        success: true,
+        data: {
+          channel: {
+            channelName: input.channelName,
+            subscriberCount: input.subscriberCount,
+            videoCount: input.videos.length,
+            averageViews:
+              input.videos.length > 0
+                ? Math.round(input.videos.reduce((a, v) => a + v.viewCount, 0) / input.videos.length)
+                : 0,
+          },
+          analysis,
+        },
+      });
+    } catch (error) {
+      logger.error("Channel analysis error:", error);
+      const message = error instanceof Error ? error.message : "Channel analysis failed";
+      if (message.includes("No YouTube account connected")) {
+        res.status(400).json({
+          success: false,
+          message: "YouTube kanal ulanmagan. Avval kanalni ulang.",
+        });
+        return;
+      }
+      if (message.includes("GEMINI_API_KEY")) {
+        res.status(500).json({
+          success: false,
+          message: "AI service is not configured. Please set GEMINI_API_KEY.",
+        });
+        return;
+      }
+      res.status(500).json({ success: false, message: "Channel analysis failed. Please try again." });
+    }
+  };
 }

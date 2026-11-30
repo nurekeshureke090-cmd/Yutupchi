@@ -1,12 +1,29 @@
 'use client';
 
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import toast from 'react-hot-toast';
-import { X, Upload, Sparkles, Check } from 'lucide-react';
+import {
+  X,
+  Upload,
+  Sparkles,
+  Check,
+  Youtube,
+  Loader2,
+  BarChart3,
+  ArrowRight,
+  AlertTriangle,
+  RefreshCw,
+  Lightbulb,
+  Clock,
+  PenLine,
+  Wand2,
+} from 'lucide-react';
 import { useSettings } from '@/context/SettingsContext';
 import { getUI } from '@/lib/i18n';
 import { createProject, detectLanguage, saveProjects, loadProjects, type ProjectFormat } from '@/lib/projects';
+import { youtubeApi } from '@/lib/api';
+import type { ChannelAnalysisResult } from '@/types';
 
 const FORMATS: Array<{ value: ProjectFormat; label: string; hint: string }> = [
   { value: '16:9', label: '16:9', hint: 'YouTube' },
@@ -35,6 +52,23 @@ const STYLES = [
   { id: 'custom', label: "O'z uslubim", prompt: '' },
 ];
 
+/** Video davomiyligi variantlari (textLength = kerakli belgi, ~100 belgi/daqiqa) */
+const DURATIONS = [
+  { id: '1', label: '1 daqiqa', note: 'Shorts', minutes: 1, characters: 150 },
+  { id: '3', label: '3 daqiqa', note: 'qisqa', minutes: 3, characters: 450 },
+  { id: '5', label: '5 daqiqa', note: "o'rtacha", minutes: 5, characters: 750 },
+  { id: '10', label: '10 daqiqa', note: 'klassik', minutes: 10, characters: 1500 },
+  { id: '20', label: '20 daqiqa', note: 'chuqur', minutes: 20, characters: 3000 },
+  { id: '30', label: '30 daqiqa', note: 'hujjatli', minutes: 30, characters: 4500 },
+  { id: '60', label: '1 soat', note: "to'liq film", minutes: 60, characters: 9000 },
+];
+
+const SOURCE_LABEL: Record<string, string> = {
+  analyze: 'Tahlil',
+  auto: "O'zi yozdi",
+  manual: "Qo'lda",
+};
+
 interface Props {
   open: boolean;
   onClose: () => void;
@@ -42,31 +76,98 @@ interface Props {
 }
 
 export default function NewProjectWizard({ open, onClose, onCreated }: Props) {
-  const { language, characters, addCharacter } = useSettings();
+  const { language, characters, addCharacter, workingFolder } = useSettings();
   const t = getUI(language);
-  const [step, setStep] = useState(1);
+
+  /** 1 — kanal tahlili, 2 — yo'nalish va davomiylik, 3 — matn va sozlamalar */
+  const [step, setStep] = useState<1 | 2 | 3>(1);
+
+  // Kanal tahlili
+  const [analysis, setAnalysis] = useState<ChannelAnalysisResult | null>(null);
+  const [channelName, setChannelName] = useState('');
+  const [channelStats, setChannelStats] = useState<{ subs: number; avgViews: number; videos: number } | null>(null);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [analysisError, setAnalysisError] = useState<string | null>(null);
+
+  // Yo'nalish
   const [topic, setTopic] = useState('');
+  const [genre, setGenre] = useState<string>(GENRES[0] ?? 'Tarixiy hujjatli film');
+  const [duration, setDuration] = useState<string>('10');
+
+  // Matn
   const [scriptText, setScriptText] = useState('');
+  const [textSource, setTextSource] = useState<'analyze' | 'auto' | 'manual'>('manual');
   const [detectedLang, setDetectedLang] = useState('');
+
+  // Sozlamalar
   const [format, setFormat] = useState<ProjectFormat>('16:9');
-  const [genre, setGenre] = useState<string>(GENRES[0] ?? "Tarixiy hujjatli film");
   const [selectedStyles, setSelectedStyles] = useState<string[]>(['avto']);
   const [customStyle, setCustomStyle] = useState('');
   const [selectedCharacterId, setSelectedCharacterId] = useState<string | null>(null);
   const [charName, setCharName] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const canContinue = topic.trim().length >= 2 && scriptText.trim().length >= 20;
+  const DURATION_FALLBACK = { id: '10', label: '10 daqiqa', note: 'klassik', minutes: 10, characters: 1500 };
+  const selectedDuration = DURATIONS.find((d) => d.id === duration) ?? DURATION_FALLBACK;
 
-  const handleContinue = () => {
-    if (!canContinue) {
-      toast.error('Mavzu va matn kiriting (matn kamida 20 belgi)');
-      return;
+  /* ───────── Kanal tahlili ───────── */
+  const runAnalysis = useCallback(async () => {
+    setAnalyzing(true);
+    setAnalysisError(null);
+    try {
+      const res = await youtubeApi.analyzeChannel();
+      setAnalysis(res.analysis);
+      setChannelName(res.channel.channelName);
+      setChannelStats({
+        subs: res.channel.subscriberCount,
+        avgViews: res.channel.averageViews,
+        videos: res.channel.videoCount,
+      });
+      // Birinchi tavsiyani avto-tanlash
+      const first = res.analysis.bestTopics[0];
+      if (first) {
+        setTopic(first.suggestedTitle || first.topic);
+        if (res.analysis.recommendedDuration) {
+          const rec = DURATIONS.find((d) => recMatch(res.analysis.recommendedDuration, d));
+          setDuration(rec?.id ?? '10');
+        }
+      }
+      toast.success('Kanal tahlil qilindi — yo\'nalishlar tayyor');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Tahlil amalga oshmadi';
+      setAnalysisError(msg);
+      toast.error(msg);
+    } finally {
+      setAnalyzing(false);
     }
-    setDetectedLang(detectLanguage(scriptText));
-    setStep(2);
+  }, []);
+
+  // Modal ochilganda tahlilni avtomatik boshlash
+  useEffect(() => {
+    if (open && step === 1 && !analysis && !analyzing && !analysisError) {
+      runAnalysis();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  /* ───────── Ssenariy (demo generator) ───────── */
+  const generateScript = (mode: 'analyze' | 'auto') => {
+    const topicTitle = topic.trim() || 'Yangi mavzu';
+    const target = selectedDuration.characters;
+    const dir = analysis?.bestTopics.find((b) => topicTitle.includes(b.topic) || b.suggestedTitle === topicTitle);
+    const matchedGenre = dir?.topic ? matchGenre(dir.topic) : genre;
+    setGenre(matchedGenre);
+    setDetectedLang(detectLanguage(topicTitle + ' ' + (analysis?.summary ?? '')));
+    setScriptText(buildScript(topicTitle, matchedGenre, selectedDuration.minutes, mode, analysis, target));
+    setTextSource(mode);
+    toast.success(
+      mode === 'analyze'
+        ? `Tahlil asosida ssenariy yozildi (~${selectedDuration.minutes} daqiqa)`
+        : `Ssenariy yozildi (~${selectedDuration.minutes} daqiqa)`,
+    );
   };
 
+  /* ───────── Personaj / uslub ───────── */
   const toggleStyle = (id: string) => {
     setSelectedStyles((prev) => (prev.includes(id) ? prev.filter((s) => s !== id) : [...prev, id]));
   };
@@ -96,32 +197,63 @@ export default function NewProjectWizard({ open, onClose, onCreated }: Props) {
     reader.readAsDataURL(file);
   };
 
+  /* ───────── Yaratish ───────── */
   const handleCreate = () => {
+    const finalText = scriptText.trim();
+    if (finalText.length < 20) {
+      toast.error("Matn juda qisqa — avval ssenariy yozing yoki qo'lda kiriting");
+      setStep(3);
+      return;
+    }
     const project = createProject({
-      title: topic.trim(),
+      title: topic.trim() || 'Nomsiz loyiha',
       topic: topic.trim(),
-      scriptText: scriptText.trim(),
-      detectedLanguage: detectedLang || detectLanguage(scriptText),
+      scriptText: finalText,
+      detectedLanguage: detectedLang || detectLanguage(finalText),
       format,
       genre,
       styles: selectedStyles,
       customStyle: customStyle.trim(),
       characterId: selectedCharacterId,
     });
+    // Qo'shimcha meta
+    const withMeta = {
+      ...project,
+      durationMinutes: selectedDuration.minutes,
+      textSource,
+      channelAnalysis: analysis ? { channelName, summary: analysis.summary } : null,
+    };
     const all = loadProjects();
-    saveProjects([project, ...all]);
+    saveProjects([withMeta as typeof project, ...all]);
     toast.success('Loyiha yaratildi!');
+    reset();
+    onCreated(project.id);
+    onClose();
+  };
+
+  const reset = () => {
     setStep(1);
     setTopic('');
     setScriptText('');
     setDetectedLang('');
     setSelectedStyles(['avto']);
     setCustomStyle('');
-    onCreated(project.id);
-    onClose();
+    setAnalysis(null);
+    setAnalysisError(null);
+    setChannelName('');
+    setChannelStats(null);
+    setTextSource('manual');
   };
 
-  const progress = useMemo(() => (step === 1 ? 50 : 100), [step]);
+  const progress = useMemo(() => (step === 1 ? 34 : step === 2 ? 67 : 100), [step]);
+
+  const goStep2 = () => {
+    if (!topic.trim()) {
+      toast.error('Mavzu nomini kiriting yoki tavsiyadan tanlang');
+      return;
+    }
+    setStep(2);
+  };
 
   return (
     <AnimatePresence>
@@ -140,20 +272,190 @@ export default function NewProjectWizard({ open, onClose, onCreated }: Props) {
             className="modal-box"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="mb-5 flex items-center justify-between">
-              <h3 className="text-[18px] font-extrabold text-white">
-                {step === 1 ? t.step1Topic : t.step2Settings}
-              </h3>
+            <div className="mb-1 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <span className="rounded-lg bg-[#facc15]/10 px-2 py-1 font-mono text-[11px] font-extrabold text-[#facc15]">
+                  {step}/3
+                </span>
+                <h3 className="text-[17px] font-extrabold text-white">
+                  {step === 1 && 'Kanal tahlili — avval YouTube kanalingizni tahlil qilamiz'}
+                  {step === 2 && 'Yo\'nalish va davomiylik'}
+                  {step === 3 && 'Matn va loyiha sozlamalari'}
+                </h3>
+              </div>
               <button type="button" onClick={onClose} className="icon-button" aria-label={t.cancel}>
                 <X size={20} />
               </button>
             </div>
+            <p className="mb-5 text-[11.5px] text-[var(--text-tertiary)]">
+              {step === 1 && 'Kanalingiz videolari tahlil qilinadi: qaysi mavzular ishlaydi, qaysi davomiylik optimal.'}
+              {step === 2 && "AI bergan yo'nalishlardan birini tanlang yoki o'z mavzuingizni yozing, keyin video davomiyligini belgilang."}
+              {step === 3 && 'Ssenariyni tahlil asosida yozdiramiz, qo\'lda tahrirlash ham mumkin.'}
+            </p>
 
             <div className="wizard-progress mb-6">
               <div className="wizard-progress-fill" style={{ width: `${progress}%` }} />
             </div>
 
+            {/* ─────────── 1-QADAM: KANAL TAHLILI ─────────── */}
             {step === 1 && (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#232329] bg-[#0c0c11] p-3">
+                  <Youtube className="h-4 w-4 text-red-500" />
+                  {channelName ? (
+                    <span className="text-[12.5px] font-bold text-white">{channelName}</span>
+                  ) : (
+                    <span className="text-[12.5px] text-[var(--text-tertiary)]">YouTube kanal ulanmoqda…</span>
+                  )}
+                  {channelStats && (
+                    <span className="ml-auto font-mono text-[11px] text-[#facc15]">
+                      {fmtNum(channelStats.subs)} obunachi · {fmtNum(channelStats.avgViews)} o&apos;rt. ko&apos;rish ·{' '}
+                      {channelStats.videos} video
+                    </span>
+                  )}
+                </div>
+
+                {analyzing && (
+                  <div className="space-y-3 py-4 text-center">
+                    <Loader2 className="mx-auto h-8 w-8 animate-spin text-[#facc15]" />
+                    <p className="text-[13px] font-bold text-white">Kanal tahlil qilinmoqda…</p>
+                    <p className="text-[11.5px] text-[var(--text-tertiary)]">
+                      Oxirgi 20 video ko&apos;rilmoqda: sarlavha, ko&apos;rish, layk, izoh, davomiylik
+                    </p>
+                  </div>
+                )}
+
+                {analysisError && !analyzing && (
+                  <div className="space-y-3 rounded-xl border border-red-500/25 bg-red-500/[0.07] p-4">
+                    <p className="inline-flex items-start gap-2 text-[12px] font-semibold text-red-300">
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                      {analysisError}
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button" onClick={runAnalysis} className="btn-ghost-dark inline-flex items-center gap-2 !py-2">
+                        <RefreshCw size={13} /> Qayta urinish
+                      </button>
+                      <button type="button" onClick={() => setStep(2)} className="btn-yellow inline-flex items-center gap-2 !py-2">
+                        Tahlilsiz davom etish <ArrowRight size={13} />
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-[var(--text-tertiary)]">
+                      Tahlil uchun YouTube kanal ulangan bo&apos;lishi va AI kaliti (GEMINI_API_KEY) sozlangan bo&apos;lishi kerak.
+                    </p>
+                  </div>
+                )}
+
+                {analysis && (
+                  <div className="space-y-3">
+                    <div className="rounded-xl border border-[#facc15]/20 bg-[#facc15]/[0.05] p-3">
+                      <p className="mb-1 inline-flex items-center gap-1.5 text-[10.5px] font-extrabold uppercase tracking-widest text-[#facc15]">
+                        <BarChart3 className="h-3 w-3" /> Xulosa
+                      </p>
+                      <p className="text-[12px] leading-relaxed text-[var(--text-secondary)]">{analysis.summary}</p>
+                      <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[var(--text-tertiary)]">
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="h-3 w-3" /> Tavsiya: <b className="text-white">{analysis.recommendedDuration}</b>
+                        </span>
+                        {analysis.audience && <span className="truncate">Auditoriya: {analysis.audience.slice(0, 60)}</span>}
+                      </div>
+                    </div>
+
+                    <div>
+                      <p className="field-label inline-flex items-center gap-1.5">
+                        <Lightbulb className="h-3 w-3" /> Tavsiya etilgan yo&apos;nalishlar
+                      </p>
+                      <div className="max-h-[300px] space-y-2 overflow-y-auto pr-1">
+                        {analysis.bestTopics.map((b, i) => {
+                          const activeTopic = topic === (b.suggestedTitle || b.topic);
+                          return (
+                            <button
+                              key={`${b.topic}-${i}`}
+                              type="button"
+                              onClick={() => {
+                                setTopic(b.suggestedTitle || b.topic);
+                                setGenre(matchGenre(b.topic));
+                              }}
+                              className={`w-full rounded-xl border p-3 text-left transition ${
+                                activeTopic
+                                  ? 'border-[#facc15] bg-[#1a1603]'
+                                  : 'border-[#27272d] bg-[#141417] hover:border-[#3a3408]'
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <span className="text-[12.5px] font-bold text-white">
+                                  {b.suggestedTitle || b.topic}
+                                </span>
+                                <span className="shrink-0 rounded-full bg-[#facc15]/15 px-2 py-0.5 text-[10px] font-extrabold text-[#facc15]">
+                                  {Math.round(b.confidence * 100)}%
+                                </span>
+                              </div>
+                              <p className="mt-1 text-[11px] text-[var(--text-tertiary)]">{b.reason}</p>
+                              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                                <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-bold text-[var(--text-secondary)]">
+                                  {b.topic}
+                                </span>
+                                {b.keywords.slice(0, 3).map((k) => (
+                                  <span key={k} className="text-[10px] text-[var(--text-tertiary)]">
+                                    #{k}
+                                  </span>
+                                ))}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <div className="rounded-xl border border-[#232329] p-3">
+                        <p className="mb-1 text-[10.5px] font-extrabold uppercase tracking-widest text-emerald-400">
+                          Ishlayotgan uslublar
+                        </p>
+                        <ul className="space-y-0.5 text-[11px] text-[var(--text-secondary)]">
+                          {analysis.workingPatterns.slice(0, 4).map((w, i) => (
+                            <li key={i}>• {w}</li>
+                          ))}
+                        </ul>
+                      </div>
+                      <div className="rounded-xl border border-[#232329] p-3">
+                        <p className="mb-1 text-[10.5px] font-extrabold uppercase tracking-widest text-red-400">Zaif joylar</p>
+                        <ul className="space-y-0.5 text-[11px] text-[var(--text-secondary)]">
+                          {analysis.weakSpots.slice(0, 4).map((w, i) => (
+                            <li key={i}>• {w}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {!analysis && !analyzing && !analysisError && (
+                  <div className="rounded-xl border border-[#232329] p-4 text-center">
+                    <p className="text-[12px] text-[var(--text-tertiary)]">Tahlil hali boshlanmagan</p>
+                    <button type="button" onClick={runAnalysis} className="btn-yellow mt-2 inline-flex items-center gap-2">
+                      <Sparkles size={14} /> Kanalni tahlil qilish
+                    </button>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between gap-3 pt-2">
+                  <button type="button" onClick={onClose} className="btn-ghost-dark">
+                    {t.cancel}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={goStep2}
+                    disabled={analyzing}
+                    className="btn-yellow inline-flex items-center gap-2 disabled:opacity-50"
+                  >
+                    {t.continueBtn} <ArrowRight size={15} />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* ─────────── 2-QADAM: YO'NALISH + DAVOMIYLIK ─────────── */}
+            {step === 2 && (
               <div className="space-y-4">
                 <div>
                   <label className="field-label">{t.topicName}</label>
@@ -161,51 +463,9 @@ export default function NewProjectWizard({ open, onClose, onCreated }: Props) {
                     type="text"
                     value={topic}
                     onChange={(e) => setTopic(e.target.value)}
-                    placeholder={t.topicExample}
+                    placeholder={"Masalan: \"Amur Temir va Buyuk Ipak yo'li\""}
                     className="field-input"
                   />
-                </div>
-                <div>
-                  <label className="field-label">{t.readyText}</label>
-                  <textarea
-                    rows={8}
-                    value={scriptText}
-                    onChange={(e) => setScriptText(e.target.value)}
-                    placeholder="Ovozga aylantiriladigan to'liq ssenariy matnini shu yerga joylashtiring..."
-                    className="field-input font-mono text-[12px] leading-[1.6]"
-                  />
-                  <p className="mt-2 text-[11px] text-[var(--text-tertiary)]">{t.readyTextHint}</p>
-                  <p className="mt-1 text-[11px] text-[var(--text-muted)]">{scriptText.length} belgi</p>
-                </div>
-                {detectedLang && (
-                  <p className="rounded-lg border border-emerald-500/20 bg-emerald-500/[0.06] px-3 py-2 text-[12px] text-emerald-300">
-                    ✓ {t.detectedLang}: {detectedLang}
-                  </p>
-                )}
-                <div className="flex items-center justify-between gap-3 pt-2">
-                  <button type="button" onClick={onClose} className="btn-ghost-dark">{t.cancel}</button>
-                  <button type="button" onClick={handleContinue} className="btn-yellow">{t.continueBtn}</button>
-                </div>
-              </div>
-            )}
-
-            {step === 2 && (
-              <div className="space-y-5">
-                <div>
-                  <label className="field-label">{t.videoFormat}</label>
-                  <div className="format-grid">
-                    {FORMATS.map((f) => (
-                      <button
-                        key={f.value}
-                        type="button"
-                        onClick={() => setFormat(f.value)}
-                        className={`format-card ${format === f.value ? 'active' : ''}`}
-                      >
-                        <div className="text-[16px] font-extrabold text-white">{f.label}</div>
-                        <div className="text-[11px] text-[var(--text-tertiary)]">{f.hint}</div>
-                      </button>
-                    ))}
-                  </div>
                 </div>
 
                 <div>
@@ -225,6 +485,118 @@ export default function NewProjectWizard({ open, onClose, onCreated }: Props) {
                 </div>
 
                 <div>
+                  <label className="field-label inline-flex items-center gap-1.5">
+                    <Clock className="h-3 w-3" /> Video davomiyligi
+                  </label>
+                  <div className="grid grid-cols-4 gap-2 sm:grid-cols-7">
+                    {DURATIONS.map((d) => (
+                      <button
+                        key={d.id}
+                        type="button"
+                        onClick={() => setDuration(d.id)}
+                        className={`format-card !p-2 ${duration === d.id ? 'active' : ''}`}
+                      >
+                        <div className="text-[12px] font-extrabold text-white">{d.label}</div>
+                        <div className="text-[9.5px] text-[var(--text-tertiary)]">{d.note}</div>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-tertiary)]">
+                    <span>
+                      Ssenariy hajmi: <b className="text-[#facc15]">~{selectedDuration.characters} belgi</b>
+                    </span>
+                    {analysis?.recommendedDuration && (
+                      <span className="inline-flex items-center gap-1 text-emerald-400">
+                        <Sparkles size={11} /> AI tavsiyasi: {analysis.recommendedDuration}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-[#232329] bg-[#0c0c11] p-3">
+                  <p className="text-[11.5px] text-[var(--text-tertiary)]">
+                    Keyingi qadamda AI shu yo&apos;nalish va davomiylikka mos <b className="text-white">ovoz matnini o&apos;zi yozadi</b>.
+                    Xohlasangiz tahrirlab o&apos;zgartirasiz.
+                  </p>
+                </div>
+
+                <div className="flex items-center justify-between gap-3 pt-2">
+                  <button type="button" onClick={() => setStep(1)} className="btn-ghost-dark">
+                    {t.back}
+                  </button>
+                  <button type="button" onClick={() => setStep(3)} className="btn-yellow inline-flex items-center gap-2">
+                    {t.continueBtn} <ArrowRight size={15} />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* ─────────── 3-QADAM: MATN + SOZLAMALAR ─────────── */}
+            {step === 3 && (
+              <div className="max-h-[70vh] space-y-5 overflow-y-auto pr-1">
+                <div>
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <label className="field-label !mb-0 inline-flex items-center gap-1.5">
+                      <PenLine className="h-3 w-3" /> {t.readyText}
+                    </label>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => generateScript('analyze')}
+                        className="btn-yellow inline-flex items-center gap-1.5 !px-3 !py-1.5 text-[11.5px]"
+                      >
+                        <Wand2 size={13} /> Tahlil asosida yoz
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => generateScript('auto')}
+                        className="btn-ghost-dark inline-flex items-center gap-1.5 !px-3 !py-1.5 text-[11.5px]"
+                      >
+                        <Sparkles size={13} /> O&apos;zi yozsin
+                      </button>
+                    </div>
+                  </div>
+                  <textarea
+                    rows={9}
+                    value={scriptText}
+                    onChange={(e) => {
+                      setScriptText(e.target.value);
+                      setTextSource('manual');
+                    }}
+                    placeholder="Ovozga aylantiriladigan to'liq ssenariyni shu yerga yozing yoki yuqoridagi tugma bilan yozdiring…"
+                    className="field-input font-mono text-[12px] leading-[1.6]"
+                  />
+                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--text-tertiary)]">
+                    <span>{scriptText.length} belgi</span>
+                    <span>≈ {Math.max(1, Math.round(scriptText.length / 150))} daqiqa ovoz</span>
+                    {textSource !== 'manual' && (
+                      <span className="rounded-full bg-[#facc15]/15 px-2 py-0.5 font-bold text-[#facc15]">
+                        {SOURCE_LABEL[textSource]}
+                      </span>
+                    )}
+                    {detectedLang && <span className="text-emerald-400">✓ {t.detectedLang}: {detectedLang}</span>}
+                  </div>
+                  <p className="mt-1 text-[10.5px] text-[var(--text-muted)]">{t.readyTextHint}</p>
+                </div>
+
+                <div>
+                  <label className="field-label">{t.videoFormat}</label>
+                  <div className="format-grid">
+                    {FORMATS.map((f) => (
+                      <button
+                        key={f.value}
+                        type="button"
+                        onClick={() => setFormat(f.value)}
+                        className={`format-card ${format === f.value ? 'active' : ''}`}
+                      >
+                        <div className="text-[16px] font-extrabold text-white">{f.label}</div>
+                        <div className="text-[11px] text-[var(--text-tertiary)]">{f.hint}</div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
                   <label className="field-label">{t.addCharacter}</label>
                   <p className="mb-2 text-[11px] text-[var(--text-tertiary)]">{t.characterHint}</p>
                   {characters.length > 0 && (
@@ -234,7 +606,9 @@ export default function NewProjectWizard({ open, onClose, onCreated }: Props) {
                           key={c.id}
                           type="button"
                           onClick={() => setSelectedCharacterId(selectedCharacterId === c.id ? null : c.id)}
-                          className={`relative overflow-hidden rounded-xl border-2 transition ${selectedCharacterId === c.id ? 'border-[#facc15]' : 'border-transparent'}`}
+                          className={`relative overflow-hidden rounded-xl border-2 transition ${
+                            selectedCharacterId === c.id ? 'border-[#facc15]' : 'border-transparent'
+                          }`}
                           title={c.name}
                         >
                           <img src={c.imageDataUrl} alt={c.name} className="h-14 w-14 object-cover" />
@@ -256,7 +630,11 @@ export default function NewProjectWizard({ open, onClose, onCreated }: Props) {
                       className="field-input flex-1"
                     />
                     <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={handleCharacterUpload} />
-                    <button type="button" onClick={() => fileRef.current?.click()} className="btn-ghost-dark inline-flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => fileRef.current?.click()}
+                      className="btn-ghost-dark inline-flex items-center gap-2"
+                    >
                       <Upload size={14} /> Rasm yuklash
                     </button>
                   </div>
@@ -265,7 +643,11 @@ export default function NewProjectWizard({ open, onClose, onCreated }: Props) {
                 <div>
                   <div className="mb-2 flex items-center justify-between">
                     <label className="field-label !mb-0">{t.visualStyle}</label>
-                    <button type="button" onClick={autoPickStyle} className="btn-ghost-dark inline-flex items-center gap-1.5 !py-1.5 !px-3 text-[12px]">
+                    <button
+                      type="button"
+                      onClick={autoPickStyle}
+                      className="btn-ghost-dark inline-flex items-center gap-1.5 !py-1.5 !px-3 text-[12px]"
+                    >
                       <Sparkles size={13} /> {t.autoStyle}
                     </button>
                   </div>
@@ -293,11 +675,21 @@ export default function NewProjectWizard({ open, onClose, onCreated }: Props) {
                   )}
                 </div>
 
+                <p className="text-[10.5px] text-[var(--text-tertiary)]">
+                  Natija saqlanadi: <span className="font-mono text-[#facc15]">{workingFolder || '/NurAuto/Loyihalar'}</span>
+                </p>
+
                 <div className="flex items-center justify-between gap-3 pt-2">
-                  <button type="button" onClick={() => setStep(1)} className="btn-ghost-dark">{t.back}</button>
+                  <button type="button" onClick={() => setStep(2)} className="btn-ghost-dark">
+                    {t.back}
+                  </button>
                   <div className="flex gap-2">
-                    <button type="button" onClick={onClose} className="btn-ghost-dark">{t.cancel}</button>
-                    <button type="button" onClick={handleCreate} className="btn-yellow">{t.createProject}</button>
+                    <button type="button" onClick={onClose} className="btn-ghost-dark">
+                      {t.cancel}
+                    </button>
+                    <button type="button" onClick={handleCreate} className="btn-yellow">
+                      {t.createProject}
+                    </button>
                   </div>
                 </div>
               </div>
@@ -307,4 +699,75 @@ export default function NewProjectWizard({ open, onClose, onCreated }: Props) {
       )}
     </AnimatePresence>
   );
+}
+
+/* ─────────── yordamchi funksiyalar ─────────── */
+
+function fmtNum(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return String(n);
+}
+
+function matchGenre(topic: string): string {
+  const s = topic.toLowerCase();
+  if (s.includes('crime') || s.includes('jinoyat') || s.includes('tergov')) return 'True crime';
+  if (s.includes('biograf') || s.includes('hayot') || s.includes('qahramon')) return 'Qahramonlar hikoyasi';
+  if (s.includes('ilm') || s.includes('fan') || s.includes('science')) return 'Ilmiy ommabop';
+  if (s.includes('short')) return 'Shorts';
+  if (s.includes('sir') || s.includes('afsona')) return 'Tarixiy hujjatli film';
+  return 'Tarixiy hujjatli film';
+}
+
+/** AI tavsiya qilgan davomiylik matnidan variant topish */
+function recMatch(text: string, d: { minutes: number }): boolean {
+  const nums = text.match(/\d+/g)?.map(Number) ?? [];
+  return nums.some((n) => Math.abs(n - d.minutes) <= 2);
+}
+
+/**
+ * Demo ssenariy generatori — tahlil natijasi, janr va davomiylikka mos matn.
+ * (Backend LLM kaliti bo'lmaganda ham to'liq oqim ishlashi uchun.)
+ */
+function buildScript(
+  topic: string,
+  genre: string,
+  minutes: number,
+  mode: 'analyze' | 'auto',
+  analysis: ChannelAnalysisResult | null,
+  targetChars: number,
+): string {
+  const acts = Math.max(3, Math.min(8, Math.round(minutes / 2)));
+  const hook = analysis?.workingPatterns[0]
+    ? `[HOOK] ${topic} — bu hikoya sizni birinchi 15 sekundda ushlab turadi. ${analysis.workingPatterns[0].toLowerCase()} bilan boshlaymiz.`
+    : `[HOOK] ${topic} haqida hamma gapiryapti, lekin hech kim bu tafsilotni aytmaydi.`;
+
+  const blocks: string[] = [hook];
+  const beats = [
+    'VOQEA JOYI — bu yerda hammasi boshlangan. Kamerada keng plan: joyning umumiy ko\'rinishi, keyin asta yaqinlashamiz.',
+    'ASOSIY SHAXS — qahramonning hayoti, motivatsiyasi va birinchi qadami. Yaqin plan, yuz ifodasi muhim.',
+    'BURILISH NUQTASI — voqea kutilmaganda o\'zgaradi. Tez kesimlar, kuchli musiqa.',
+    'TO\'QNASHUV — ikki tomon qarama-qarshi. Parallel montaj: ikki joy, ikki harakat.',
+    'SIR OCHILADI — eng muhim fakt. Sekin kamera, sokin musiqa, kadrda faqat hujjat yoki detal.',
+    'NATIJA — hikoya yakunlanadi. Keng plan, ochiq savol qoldiramiz.',
+    'XULOSA — tomoshabinga murojaat: "Siz nima deb o\'ylaysiz?"',
+    'KEYINGI QISM — kanalga obuna va keyingi video uchun ishora.',
+  ];
+  for (let i = 0; i < acts; i++) {
+    const beat = beats[i % beats.length];
+    blocks.push(`[AKT ${i + 1}] ${beat}\n${topic} bo'yicha ${genre.toLowerCase()} uslubida: tafsilot, sana, ism va joy bilan aniqlashtiramiz.`);
+  }
+  blocks.push(
+    `[CTA] Agar bu hikoya foydali bo'lsa — obuna bo'ling va izohda fikringizni yozing.${
+      analysis?.nextActions[0] ? ` ${analysis.nextActions[0]}.` : ''
+    }`,
+  );
+
+  // Belgilar sonini targetga yaqinlashtiramiz
+  let text = blocks.join('\n\n');
+  const filler = '\n\n[QO\'SHIMCHA] Kadrda: arxiv surati, xarita va asl hujjat detali — bu ishonchni oshiradi.';
+  while (text.length < targetChars * 0.8) {
+    text += filler;
+  }
+  return `${mode === 'analyze' ? '// Kanal tahlili asosida yozildi\n\n' : '// AI ssenariysi\n\n'}${text}`;
 }

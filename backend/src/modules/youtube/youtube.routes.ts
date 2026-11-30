@@ -30,6 +30,22 @@ router.get('/connect', authenticate, youtubeController.connect);
 
 /**
  * @swagger
+ * /youtube/analyze-channel:
+ *   post:
+ *     summary: AI tahlil — kanal yo'nalishi va tavsiyalar
+ *     tags: [YouTube]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Kanal tahlili
+ *       400:
+ *         description: Kanal ulanmagan
+ */
+router.post('/analyze-channel', authenticate, youtubeController.analyzeChannel);
+
+/**
+ * @swagger
  * /youtube/callback:
  *   get:
  *     summary: YouTube OAuth callback

@@ -51,6 +51,35 @@ export interface YouTubeVideo {
   duration: string;
 }
 
+// Kanal tahlili (AI) — yo'nalish tavsiyasi
+export interface ChannelTopicSuggestion {
+  topic: string;
+  reason: string;
+  confidence: number;
+  suggestedTitle: string;
+  keywords: string[];
+}
+
+export interface ChannelAnalysisResult {
+  summary: string;
+  bestTopics: ChannelTopicSuggestion[];
+  workingPatterns: string[];
+  weakSpots: string[];
+  recommendedDuration: string;
+  audience: string;
+  nextActions: string[];
+}
+
+export interface ChannelAnalysisResponse {
+  channel: {
+    channelName: string;
+    subscriberCount: number;
+    videoCount: number;
+    averageViews: number;
+  };
+  analysis: ChannelAnalysisResult;
+}
+
 // Research
 export interface Niche {
   id: string;

@@ -744,6 +744,63 @@ export function demoRespond(method: string, endpoint: string, body?: unknown): u
   if (key === 'GET /youtube/stats') return wait(600).then(() => demoStats);
   if (key.startsWith('GET /youtube/videos')) return wait(700).then(() => demoVideos);
   if (key === 'GET /youtube/connect') return { authUrl: '/dashboard/youtube?youtube=demo', state: 'demo' };
+  if (key === 'POST /youtube/analyze-channel') {
+    return wait(1800).then(() => ({
+      channel: {
+        channelName: demoChannel.channelName,
+        subscriberCount: demoChannel.subscriberCount,
+        videoCount: demoVideos.length,
+        averageViews: Math.round(
+          demoVideos.reduce((a, v) => a + v.viewCount, 0) / Math.max(demoVideos.length, 1),
+        ),
+      },
+      analysis: {
+        summary:
+          "Kanalingiz sirli-tarixiy hikoyalar va true crime oralig'ida ishlayapti. Eng ko'p ko'rish olgan videolar aniq bir voqea + kuchli hook bilan boshlanadi, lekin yuklash davriy emas va videolar 8-12 daqiqada tugaydi — bu retention uchun yetarli emas.",
+        bestTopics: [
+          {
+            topic: 'tarixiy hujjatli film',
+            reason: "Sizning eng yuqori ko'rishli videolaringiz aynan shu yo'nalishda; auditoriya Markaziy Osiyo tarixiga qiziqadi.",
+            confidence: 0.88,
+            suggestedTitle: "Amur Temir va Buyuk Ipak yo'lining yo'qolgan shahri",
+            keywords: ["ipak yo'li", 'amur temir', 'tarix', 'shahar'],
+          },
+          {
+            topic: 'sirlar va afsonalar',
+            reason: "Afsona + tarixiy fakt aralashmasi izohlar sonini ikki barobar oshiradi.",
+            confidence: 0.74,
+            suggestedTitle: "Seyf ochilyapti: hech kim ko'rmagan 3 hujjat",
+            keywords: ['sir', 'afsona', 'hujjat', 'seyf'],
+          },
+          {
+            topic: 'true crime',
+            reason: "Janr yuqori retention beradi, lekin raqobat kuchli — hikoyani tarixiy kontekst bilan ajratish kerak.",
+            confidence: 0.61,
+            suggestedTitle: "Markaziy Osiyodagi eng mashhur tergov: 1972-yil",
+            keywords: ['tergov', 'jinoyat', '1972'],
+          },
+        ],
+        workingPatterns: [
+          "Birinchi 15 sekundda savol berish",
+          "Kadrda yuz va harakat — statik suratlar emas",
+          "Ism, sana va joy bilan aniqlik",
+        ],
+        weakSpots: [
+          "Videolar 8-12 daqiqa — 15+ daqiqali hikoyalar ko'proq reklama beradi",
+          "Yuklash tartibsiz (oyiga 2-4 video)",
+          "Sarlavhalarda raqam kam ishlatilgan",
+        ],
+        recommendedDuration: '12-16 daqiqa',
+        audience: "25-45 yosh, Markaziy Osiyo tarixi va sirlariga qiziquvchi o'zbek tilidagi auditoriya",
+        nextActions: [
+          "Keyingi 4 hafta uchun 8 ta mavzu rejasini tuzing",
+          "Har videoda birinchi 15 sekundga alohida hook yozing",
+          "Sarlavhaga raqam yoki savol qo'shing",
+          "Subtitr qo'shing — ko'rish vaqti 10-15% oshadi",
+        ],
+      },
+    }));
+  }
 
   // Research
   if (key === 'GET /research/niches') return wait(600).then(() => demoNiches);
