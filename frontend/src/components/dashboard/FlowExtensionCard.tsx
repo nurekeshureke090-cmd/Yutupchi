@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { motion } from 'framer-motion';
-import { Check, ChevronDown, Download, RefreshCw, Sparkles } from 'lucide-react';
+import { Check, ChevronDown, Download, RefreshCw, Sparkles, Zap } from 'lucide-react';
 
 interface Props {
   status: 'checking' | 'ready' | 'missing';
@@ -12,7 +12,7 @@ interface Props {
 }
 
 export default function FlowExtensionCard({ status, version, onRecheck, accent }: Props) {
-  const [showOptionalExt, setShowOptionalExt] = useState(false);
+  const [showSetup, setShowSetup] = useState(true);
 
   if (status === 'ready') {
     return (
@@ -46,38 +46,46 @@ export default function FlowExtensionCard({ status, version, onRecheck, accent }
         <div className="flex items-center gap-2.5 min-w-0">
           <Sparkles size={15} style={{ color: accent }} className="shrink-0" />
           <p className="text-[13px] font-medium text-white">
-            Bepul 16:9 AI Rasm generatori tayyor (kengaytmasiz ham to&apos;liq ishlaydi)
+            Flow Bridge kengaytmasi (v1.1.0 — &quot;+ Новый проект&quot; avtomatik bosadi)
           </p>
         </div>
 
         <button
           type="button"
-          onClick={() => setShowOptionalExt((v) => !v)}
+          onClick={() => setShowSetup((v) => !v)}
           className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)] hover:text-white transition-colors"
         >
-          <span>PK Chrome kengaytmasi (ixtiyoriy)</span>
+          <span>{showSetup ? 'Yopish' : "O'rnatish"}</span>
           <ChevronDown
             size={13}
-            className={`transition-transform duration-200 ${showOptionalExt ? 'rotate-180' : ''}`}
+            className={`transition-transform duration-200 ${showSetup ? 'rotate-180' : ''}`}
           />
         </button>
       </div>
 
-      {showOptionalExt && (
-        <div className="mt-3 border-t border-white/[0.06] pt-3 space-y-2.5 text-[12px] text-[var(--text-secondary)]">
-          <p className="text-[11px] text-[var(--text-tertiary)]">
-            Kompyuterdagi Chrome brauzerida flow.google.com oynasini avtomatik boshqarish uchun ixtiyoriy kengaytma:
-          </p>
-          <div className="flex flex-wrap items-center gap-2">
+      {showSetup && (
+        <div className="mt-3 border-t border-white/[0.06] pt-3 space-y-3 text-[12px] text-[var(--text-secondary)]">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <a
+              href="/extension/nurauto-flow.user.js"
+              className="btn btn-primary btn-sm justify-center"
+            >
+              <Zap size={13} /> 1-bosishda o&apos;rnatish (.user.js — Tampermonkey)
+            </a>
             <a
               href="/extension/nurauto-flow-extension.zip"
               download
-              className="btn btn-secondary btn-sm"
+              className="btn btn-secondary btn-sm justify-center"
             >
-              <Download size={13} /> Flow Bridge (.zip v1.1.0)
+              <Download size={13} /> Chrome / Mises uchun (.zip v1.1.0)
             </a>
-            <button type="button" onClick={onRecheck} className="btn btn-ghost btn-sm">
-              <RefreshCw size={13} /> Tekshirish
+          </div>
+          <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-tertiary)]">
+            <span>
+              Firefox Add-ons chiqsa: qidiruvga <strong>Tampermonkey</strong> yozib o&apos;rnating va chapdagi <strong>.user.js</strong> tugmasini bosing.
+            </span>
+            <button type="button" onClick={onRecheck} className="btn btn-ghost btn-sm shrink-0">
+              <RefreshCw size={12} /> Tekshirish
             </button>
           </div>
         </div>
