@@ -6,6 +6,9 @@ import { youtubeApi, isYouTubeConnected, setYouTubeConnected } from '@/lib/api';
 import {
   clearToken,
   consumeOAuthHash,
+  forwardCallbackToServer,
+  serverFlowAvailable,
+  startServerOAuth,
   expectedRedirectUri,
   fetchMyChannel,
   fetchMyVideos,
@@ -61,8 +64,16 @@ export default function YouTubePage() {
         setYoutubeChannel(null);
         return;
       }
+      // 0) Server oqimi: ?code=... kelsa backend callback'ga uzatamiz (client secret serverda)
+      if (forwardCallbackToServer()) return;
+
       // 1) Google OAuth tokeni bo'lsa — haqiqiy kanal (backend shart emas)
-      const hashConnected = consumeOAuthHash();
+      const hash = consumeOAuthHash();
+      if (hash.error) {
+        setError(hash.error);
+        toast.error(hash.error, { duration: 9000 });
+      }
+      const hashConnected = hash.connected;
       const token = loadToken();
       if (hashConnected || token) {
         try {
@@ -156,6 +167,8 @@ export default function YouTubePage() {
     if (clientId) {
       setConnecting(true);
       setYouTubeConnected(true);
+      // Server (secret + refresh token) sozlangan bo'lsa — u birinchi
+      if (serverFlowAvailable() && startServerOAuth()) return;
       if (!startGoogleOAuth(clientId)) {
         toast.error('Client ID noto‘g‘ri ko‘rinadi');
         setConnecting(false);

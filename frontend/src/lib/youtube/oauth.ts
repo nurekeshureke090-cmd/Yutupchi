@@ -102,25 +102,89 @@ export function startGoogleOAuth(clientId = googleClientId()): boolean {
   return true;
 }
 
+/** Google qaytargan xato kodini o'zbekcha tushuntirishga aylantirish */
+export function oauthErrorText(code: string, description?: string | null): string {
+  const hints: Record<string, string> = {
+    redirect_uri_mismatch:
+      'Redirect URI mos kelmadi. Google Cloud → Credentials → OAuth client → Authorized redirect URIs ga aynan shu manzilni qo‘shing: ' +
+      expectedRedirectUri(),
+    access_denied:
+      'Google ruxsat bermadi. OAuth consent screen → Audience → Test users ro‘yxatiga o‘z Gmail manzilingizni qo‘shing.',
+    invalid_client: 'Client ID noto‘g‘ri. Client ID ni qayta nusxalab qo‘ying.',
+    unauthorized_client: 'Bu domen OAuth client’da ro‘yxatga olinmagan (Authorized JavaScript origins).',
+    admin_policy_enforced: 'Workspace administratori ruxsatni bloklagan — shaxsiy Gmail bilan urinib ko‘ring.',
+    org_internal: 'Client “Internal” turida — “External” qilib o‘zgartiring.',
+    insufficient_permissions: 'Ruxsat yetarli emas — qayta ulab, barcha belgilarni tasdiqlang.',
+    popup_closed_by_user: 'Oyna yopildi. Qayta urinib ko‘ring.',
+    immediate_failed: 'Google hisobni aniqlay olmadi — brauzerdan chiqib, qayta kiring.',
+  };
+  if (hints[code]) return hints[code];
+  return `Google xatosi: ${code}${description ? ` — ${description}` : ''}`;
+}
+
 /**
- * Qaytishdagi `#access_token=...` ni o'qib saqlaydi va URL'ni tozalaydi.
- * @returns ulangan bo'lsa true
+ * Qaytishdagi `#access_token=...` (yoki `#error=...`) ni o'qib saqlaydi, URL'ni tozalaydi.
  */
-export function consumeOAuthHash(): boolean {
-  if (typeof window === 'undefined') return false;
+export function consumeOAuthHash(): { connected: boolean; error: string | null } {
+  if (typeof window === 'undefined') return { connected: false, error: null };
   const hash = window.location.hash.replace(/^#/, '');
-  if (!hash.includes('access_token') && !hash.includes('error')) return false;
+  if (!hash.includes('access_token') && !hash.includes('error')) return { connected: false, error: null };
 
   const params = new URLSearchParams(hash);
   const token = params.get('access_token');
   const error = params.get('error');
+  const description = params.get('error_description');
   const expiresIn = Number(params.get('expires_in') ?? 3600);
 
   // URL'dan tokenni olib tashlaymiz (tarixga yozilmasin)
   window.history.replaceState({}, '', window.location.pathname + window.location.search);
 
-  if (error || !token) return false;
+  if (error || !token) {
+    return { connected: false, error: error ? oauthErrorText(error, description) : null };
+  }
   saveToken(token, Number.isFinite(expiresIn) ? expiresIn : 3600, params.get('scope') ?? '');
+  return { connected: true, error: null };
+}
+
+/* ─────────── Server oqimi (client secret faqat serverda) ─────────── */
+
+/**
+ * Backend API manzili. Bo'sh bo'lsa server oqimi o'chirilgan (faqat brauzer/token oqimi ishlaydi).
+ * Client secret HECH QACHON brauzerga yozilmaydi — u faqat backend `.env` da turadi.
+ */
+function backendBase(): string {
+  const raw = (process.env.NEXT_PUBLIC_API_URL ?? '').trim().replace(/\/$/, '');
+  if (!raw || raw.includes('localhost') || raw.includes('127.0.0.1')) return '';
+  return raw;
+}
+
+export function serverFlowAvailable(): boolean {
+  return Boolean(backendBase() && googleClientId());
+}
+
+/**
+ * Server OAuth: Google'dan `code` qaytaradi (client secret bilan token almashadi).
+ * Avval brauzer token oqimini sinab ko'ring — bu zaxira yo'l.
+ */
+export function startServerOAuth(): boolean {
+  const base = backendBase();
+  const clientId = googleClientId();
+  if (!base || !clientId) return false;
+
+  window.location.href = `${base}/youtube/connect`;
+  return true;
+}
+
+/**
+ * `?code=...&state=...` qaytgan bo'lsa — backend `/youtube/callback` ga uzatamiz
+ * (server kodni token + refresh_token ga almashtiradi va hisobni saqlaydi).
+ */
+export function forwardCallbackToServer(): boolean {
+  const base = backendBase();
+  if (!base) return false;
+  const qs = window.location.search;
+  if (!qs.includes('code=')) return false;
+  window.location.replace(`${base}/youtube/callback${qs}`);
   return true;
 }
 
