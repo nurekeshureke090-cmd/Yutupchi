@@ -28,7 +28,7 @@ const YELLOW = ACCENTS.violet;
 type Tab = 'general' | 'connections' | 'models';
 
 const CONNECTIONS: Array<{
-  key: 'openrouter' | 'googleFlow' | 'unlimitedVeo' | 'nurVoice' | 'pixels' | 'youtubeApiKey' | 'geminiKey';
+  key: 'openrouter' | 'googleFlow' | 'unlimitedVeo' | 'nurVoice' | 'pixels' | 'youtubeApiKey' | 'geminiKey' | 'googleClientId';
   name: string;
   desc: string;
 }> = [
@@ -38,6 +38,11 @@ const CONNECTIONS: Array<{
   { key: 'nurVoice', name: 'NurVoice', desc: 'O\'zining ovoz generatori. Sotib olinganda hamma narsa birga keladi, alohida ovoz xizmati kerak emas.' },
   { key: 'youtubeApiKey', name: 'YouTube Data API v3', desc: 'Kanal tahlili: videolar, statistika, taglar, outlierlar (Google Cloud → YouTube Data API v3 kaliti).' },
   { key: 'geminiKey', name: 'Gemini (AI)', desc: 'Transkript tahlili va ssenariy yozish (Google AI Studio kaliti).' },
+  {
+    key: 'googleClientId',
+    name: 'Google OAuth Client ID',
+    desc: 'YouTube kanalni Google hisobi bilan ulash uchun (…apps.googleusercontent.com). Client SECRET kerak emas — u faqat serverda saqlanadi.',
+  },
   { key: 'pixels', name: 'Pixels', desc: 'Faqat "Pixels" ulanmagan, uni foydalanuvchi o\'zi ulaydi.' },
 ];
 

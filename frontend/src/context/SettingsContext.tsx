@@ -31,6 +31,8 @@ export interface ApiKeys {
   youtubeApiKey: string;
   /** Gemini (AI) kaliti — transkript tahlili uchun */
   geminiKey: string;
+  /** Google OAuth client ID (youtube ulash uchun; secret brauzerga tushmaydi) */
+  googleClientId: string;
 }
 
 interface SettingsContextType {
@@ -88,7 +90,16 @@ const DEFAULTS: Persisted = {
   theme: 'dark',
   workingFolder: '/NurAuto/Loyihalar',
   licenseKey: '',
-  apiKeys: { openrouter: '', googleFlow: '', unlimitedVeo: '', nurVoice: '', pixels: '', youtubeApiKey: '', geminiKey: '' },
+  apiKeys: {
+    openrouter: '',
+    googleFlow: '',
+    unlimitedVeo: '',
+    nurVoice: '',
+    pixels: '',
+    youtubeApiKey: '',
+    geminiKey: '',
+    googleClientId: '',
+  },
   voices: [],
   characters: [],
   musicFileName: '',
