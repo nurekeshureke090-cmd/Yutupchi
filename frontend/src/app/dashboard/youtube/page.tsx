@@ -1,7 +1,8 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
-import { youtubeApi } from '@/lib/api';
+import Link from 'next/link';
+import { youtubeApi, isYouTubeConnected, setYouTubeConnected } from '@/lib/api';
 import type { YouTubeChannel, YouTubeStats, YouTubeVideo } from '@/types';
 import { motion } from 'framer-motion';
 import toast from 'react-hot-toast';
@@ -38,6 +39,14 @@ export default function YouTubePage() {
     try {
       setLoading(true);
       setError('');
+      // Mahalliy "uzilgan" holati — backend bo'lmasa ham hurmat qilinadi
+      if (!isYouTubeConnected()) {
+        setChannel(null);
+        setStats(null);
+        setVideos([]);
+        setYoutubeChannel(null);
+        return;
+      }
       const ch = await youtubeApi.getChannel();
       setChannel(ch);
       setYoutubeChannel(ch);
@@ -67,7 +76,8 @@ export default function YouTubePage() {
   useEffect(() => {
     loadChannel();
     const params = new URLSearchParams(window.location.search);
-    if (params.get('youtube') === 'connected') {
+    if (params.get('youtube') === 'connected' || params.get('youtube') === 'demo') {
+      setYouTubeConnected(true);
       toast.success('YouTube kanal ulandi!');
       window.history.replaceState({}, '', '/dashboard/youtube');
     } else if (params.get('youtube') === 'error') {
@@ -80,6 +90,7 @@ export default function YouTubePage() {
     try {
       setConnecting(true);
       const { authUrl } = await youtubeApi.getConnectUrl();
+      setYouTubeConnected(true);
       window.location.href = authUrl;
     } catch (err) {
       const msg = err instanceof Error ? err.message : uz.errors.connectFailed;
@@ -90,16 +101,19 @@ export default function YouTubePage() {
 
   const handleDisconnect = async () => {
     if (!confirm(t.disconnectConfirm)) return;
+    // Backend bo'lmasa ham uzish ishlaydi: avval lokal holat, keyin server (best-effort)
+    setYouTubeConnected(false);
+    setChannel(null);
+    setStats(null);
+    setVideos([]);
+    setYoutubeChannel(null);
+    setYoutubeVideos([]);
+    setError('');
+    toast.success('YouTube uzildi');
     try {
       await youtubeApi.disconnect();
-      setChannel(null);
-      setStats(null);
-      setVideos([]);
-      setYoutubeChannel(null);
-      setYoutubeVideos([]);
-      toast.success('YouTube uzildi');
     } catch {
-      toast.error(uz.errors.disconnectFailed);
+      /* jim — lokal holat allaqachon tozalandi */
     }
   };
 
@@ -180,6 +194,22 @@ export default function YouTubePage() {
             )}
           </motion.button>
           <p className="mt-4 text-center text-[11px] text-[var(--text-muted)]">{t.oauthInfo}</p>
+
+          <div className="mt-5 rounded-xl border border-[#232329] bg-[#0c0c11] p-3 text-left">
+            <p className="text-[11.5px] font-bold text-white">API kalitisiz kanalni ulash</p>
+            <p className="mt-0.5 text-[10.5px] text-[var(--text-tertiary)]">
+              OAuth serveri hozircha sozlanmagan bo&apos;lsa ham, kanal statistikasini ko&apos;rish mumkin:
+              YouTube Data API kaliti bilan.
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Link href="/dashboard/insights" className="btn-ghost-dark inline-flex items-center gap-1.5">
+                <Search size={13} /> Kanal tahlili (kalit bilan)
+              </Link>
+              <Link href="/dashboard/settings" className="btn-ghost-dark inline-flex items-center gap-1.5">
+                Kalit qo&apos;shish
+              </Link>
+            </div>
+          </div>
         </div>
       </motion.div>
     );

@@ -744,6 +744,8 @@ export function demoRespond(method: string, endpoint: string, body?: unknown): u
   if (key === 'GET /youtube/stats') return wait(600).then(() => demoStats);
   if (key.startsWith('GET /youtube/videos')) return wait(700).then(() => demoVideos);
   if (key === 'GET /youtube/connect') return { authUrl: '/dashboard/youtube?youtube=demo', state: 'demo' };
+  if (key === 'GET /youtube/disconnect' || key === 'POST /youtube/disconnect' || key === 'DELETE /youtube/disconnect')
+    return wait(300).then(() => ({}));
   if (key === 'POST /youtube/insights') {
     return wait(1400).then(() => {
       const vid = (i: number) => `demo${i}`;

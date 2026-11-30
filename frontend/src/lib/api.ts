@@ -51,6 +51,25 @@ import type {
  * YouTube kaliti: Sozlamalar (`nurauto_settings_v1`) → apiKeys.youtubeApiKey.
  * Kalit faqat brauzerda qoladi; YouTube'ga to'g'ridan-to'g'ri yuboriladi.
  */
+/** YouTube "ulangan" holati (backend bo'lmasa ham saqlanadi) */
+const YT_CONNECTED_KEY = 'nurauto_youtube_connected';
+
+export function isYouTubeConnected(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(YT_CONNECTED_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
+export function setYouTubeConnected(connected: boolean) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(YT_CONNECTED_KEY, connected ? '1' : '0');
+  } catch {}
+}
+
 export function getStoredYouTubeKey(): string {
   if (typeof window === 'undefined') return '';
   try {
@@ -331,8 +350,18 @@ export const youtubeApi = {
     return data.data;
   },
 
+  /**
+   * YouTube uzish. Backend bo'lmasa ham ishlaydi: serverga urinib ko'ramiz (best-effort),
+   * so'ng mahalliy holat tozalanadi — sahifa "ulanmagan" rejimga qaytadi.
+   */
   async disconnect(): Promise<void> {
-    return apiFetch('/youtube/disconnect');
+    try {
+      await apiFetch('/youtube/disconnect');
+    } catch {
+      /* backend yo'q — lokal uzish yetarli */
+    } finally {
+      setYouTubeConnected(false);
+    }
   },
 
   /** POST /youtube/analyze-channel — kanal statistikasi asosida AI yo'nalish tavsiyasi */
