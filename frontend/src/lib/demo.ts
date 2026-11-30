@@ -583,28 +583,37 @@ export const demoScript: Script = buildDemoScript(rawIdeas[0]);
 
 // ── Audio (voiceover studio) ──
 export const demoAudioLanguages: AudioLanguages = {
+  uz: {
+    name: "O'zbekcha",
+    voices: [
+      { id: 'uz-UZ-MadinaNeural', name: 'Madina (Neural)', gender: 'Female', description: "O'zbekcha, tabiiy ayol ovozi" },
+      { id: 'uz-UZ-SardorNeural', name: 'Sardor (Neural)', gender: 'Male', description: "O'zbekcha, chuqur erkak ovozi" },
+    ],
+  },
   en: {
     name: 'English',
     voices: [
-      { id: 'en-US-EmmaMultilingualNeural', name: 'Emma', gender: 'Female', description: 'US, ayol, multilingual' },
-      { id: 'en-US-GuyNeural', name: 'Guy', gender: 'Male', description: 'US, erkak, iliq' },
-      { id: 'en-US-AriaNeural', name: 'Aria', gender: 'Female', description: 'US, ayol, professional' },
+      { id: 'en-US-ChristopherNeural', name: 'Christopher (Narrator)', gender: 'Male', description: 'US, erkak, hikoyachi / kino' },
+      { id: 'en-US-EmmaMultilingualNeural', name: 'Emma (Multilingual)', gender: 'Female', description: 'US, ayol, tabiiy multilingual' },
+      { id: 'en-US-GuyNeural', name: 'Guy (Deep)', gender: 'Male', description: 'US, erkak, iliq va jiddiy' },
+      { id: 'en-US-AriaNeural', name: 'Aria (Studio)', gender: 'Female', description: 'US, ayol, professional studiya' },
+      { id: 'en-GB-RyanNeural', name: 'Ryan (British)', gender: 'Male', description: 'UK, Britaniya erkak ovozi' },
     ],
   },
   ru: {
     name: 'Русский',
     voices: [
-      { id: 'ru-RU-SvetlanaNeural', name: 'Svetlana', gender: 'Female', description: 'RU, ayol' },
-      { id: 'ru-RU-DmitryNeural', name: 'Dmitry', gender: 'Male', description: 'RU, erkak' },
-      { id: 'ru-RU-DariyaNeural', name: 'Dariya', gender: 'Female', description: 'RU, ayol, yosh' },
+      { id: 'ru-RU-DmitryNeural', name: 'Dmitry (Диктор)', gender: 'Male', description: 'RU, erkak, chuqur hikoyachi' },
+      { id: 'ru-RU-SvetlanaNeural', name: 'Svetlana (Естественный)', gender: 'Female', description: 'RU, ayol, tabiiy' },
+      { id: 'ru-RU-DariyaNeural', name: 'Dariya (Студия)', gender: 'Female', description: 'RU, ayol, yosh va aniq' },
     ],
   },
   es: {
     name: 'Español',
     voices: [
-      { id: 'es-ES-ElviraNeural', name: 'Elvira', gender: 'Female', description: 'ES, ayol' },
-      { id: 'es-ES-AlvaroNeural', name: 'Alvaro', gender: 'Male', description: 'ES, erkak' },
-      { id: 'es-MX-DaliaNeural', name: 'Dalia', gender: 'Female', description: 'MX, ayol' },
+      { id: 'es-ES-AlvaroNeural', name: 'Alvaro (Narrador)', gender: 'Male', description: 'ES, erkak, chuqur ovoz' },
+      { id: 'es-ES-ElviraNeural', name: 'Elvira (Natural)', gender: 'Female', description: 'ES, ayol, tabiiy' },
+      { id: 'es-MX-DaliaNeural', name: 'Dalia (México)', gender: 'Female', description: 'MX, ayol, Lotin Amerikasi' },
     ],
   },
 };

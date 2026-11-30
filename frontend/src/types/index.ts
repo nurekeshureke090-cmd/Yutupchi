@@ -219,8 +219,8 @@ export interface Thumbnail {
   style: string;
 }
 
-// Audio (Edge TTS — voiceover module)
-export type AudioLanguageCode = 'en' | 'ru' | 'es';
+// Audio (Free Multi-Engine TTS — voiceover module)
+export type AudioLanguageCode = 'uz' | 'en' | 'ru' | 'es';
 
 export interface AudioVoice {
   id: string;

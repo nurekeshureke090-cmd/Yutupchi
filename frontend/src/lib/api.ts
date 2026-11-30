@@ -12,7 +12,7 @@ import {
   checkRateLimit,
   sanitizeInput,
 } from './security';
-import { DEMO, demoRespond } from './demo';
+import { DEMO, demoRespond, demoAudioLanguages } from './demo';
 import { uz } from './translations';
 import type {
   APIResponse,
@@ -435,9 +435,20 @@ function prosody(value: number, unit: '%' | 'Hz'): string {
 }
 
 export const audioApi = {
-  /** GET /audio/languages — curated voices grouped by language */
+  /** GET /api/tts — curated voices grouped by language (uz, en, ru, es) */
   async getLanguages(): Promise<AudioLanguages> {
-    return apiFetch('/audio/languages', {}, PROXY_BASE);
+    try {
+      const res = await fetch('/api/tts', { method: 'GET' });
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.success && json?.data) {
+          return json.data as AudioLanguages;
+        }
+      }
+    } catch {
+      // fallback below
+    }
+    return demoAudioLanguages;
   },
 
   /** GET /audio/voices — full Edge TTS voice catalogue */
@@ -454,44 +465,91 @@ export const audioApi = {
     return apiFetch(`/audio/voices${query ? `?${query}` : ''}`, {}, PROXY_BASE);
   },
 
-  /** POST /audio/demo — short sample of a single voice */
+  /** POST /api/tts (action='demo') — short sample of a single voice */
   async generateDemo(
     voice: string,
-    language: AudioLanguageCode = 'en',
-    text?: string
+    language: AudioLanguageCode = 'uz',
+    text?: string,
+    settings?: Partial<VoiceSettings>
   ): Promise<DemoAudio> {
-    return apiFetch(
-      '/audio/demo',
-      {
-        method: 'POST',
-        body: JSON.stringify({ voice, language, ...(text?.trim() ? { text: sanitizeInput(text) } : {}) }),
-      },
-      PROXY_BASE
-    );
+    const res = await fetch('/api/tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'demo',
+        voice,
+        language,
+        ...(text?.trim() ? { text: sanitizeInput(text) } : {}),
+        ...(settings?.rate !== undefined ? { rate: prosody(settings.rate, '%') } : {}),
+        ...(settings?.volume !== undefined ? { volume: prosody(settings.volume, '%') } : {}),
+        ...(settings?.pitch !== undefined ? { pitch: prosody(settings.pitch, 'Hz') } : {}),
+      }),
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      throw new ApiError(res.status, json?.message ?? uz.errors.demoFailed);
+    }
+    return json.data as DemoAudio;
   },
 
-  /** POST /audio/generate — voiceover for every part of a script (auth required) */
+  /** POST /api/tts (action='part') — synthesize one script part with multi-engine Free TTS */
   async generateVoiceover(
     script: Script,
-    settings: VoiceSettings
+    settings: VoiceSettings,
+    onProgress?: (done: number, total: number) => void
   ): Promise<VoiceoverResponse> {
-    return apiFetch(
-      '/audio/generate',
-      {
+    const structure = script.structure ?? [];
+    const eligible = structure.filter((p) => {
+      const contentText = (p.content || '').trim();
+      const audioText = (p.audio || '').trim();
+      return (contentText.length >= audioText.length ? contentText : audioText).length > 0;
+    });
+
+    const parts: VoiceoverResponse['parts'] = [];
+    let totalSize = 0;
+    let done = 0;
+
+    onProgress?.(0, eligible.length);
+
+    for (const item of eligible) {
+      const contentText = (item.content || '').trim();
+      const audioText = (item.audio || '').trim();
+      const narration = contentText.length >= audioText.length ? contentText : audioText;
+
+      const res = await fetch('/api/tts', {
         method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          script,
+          action: 'part',
+          part: item.part,
+          text: narration,
           voice: settings.voice,
           language: settings.language,
           rate: prosody(settings.rate, '%'),
           volume: prosody(settings.volume, '%'),
           pitch: prosody(settings.pitch, 'Hz'),
         }),
-      },
-      PROXY_BASE,
-      // Scripts with several parts are synthesised sequentially on the backend
-      180_000
-    );
+      });
+
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success || !json?.data) {
+        throw new ApiError(res.status, json?.message ?? uz.errors.audioFailed);
+      }
+
+      const partData = json.data as VoiceoverResponse['parts'][number];
+      parts.push(partData);
+      totalSize += partData.size ?? 0;
+      done += 1;
+      onProgress?.(done, eligible.length);
+    }
+
+    return {
+      parts,
+      totalParts: parts.length,
+      totalSize,
+      language: settings.language,
+      generatedAt: new Date().toISOString(),
+    };
   },
 };
 

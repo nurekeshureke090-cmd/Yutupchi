@@ -12,6 +12,7 @@
   "dependencies": {
     "clsx": "^2.1.1",
     "dompurify": "^3.2.4",
+    "edge-tts-universal": "^1.4.0",
     "framer-motion": "^13.1.1",
     "isomorphic-dompurify": "^3.2.4",
     "lucide-react": "^0.487.0",
