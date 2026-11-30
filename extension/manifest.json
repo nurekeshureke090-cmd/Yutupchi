@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "NurAuto Flow Bridge",
-  "version": "1.0.0",
-  "description": "NurAuto promptlarini flow.google.com'ga avtomatik yuboradi va natijalarni qaytaradi.",
+  "version": "1.1.0",
+  "description": "NurAuto promptlarini flow.google.com'ga avtomatik yuboradi (+ Новый проект tugmasini o'zi bosadi) va natijalarni qaytaradi.",
   "permissions": ["tabs", "scripting", "storage"],
   "host_permissions": [
     "https://flow.google.com/*",
@@ -27,7 +27,7 @@
     {
       "matches": [
         "https://flow.google.com/*",
-        "https://labs.google/fx/tools/flow*"
+        "https://labs.google/*"
       ],
       "js": ["selectors.js", "flow-agent.js"],
       "run_at": "document_idle",

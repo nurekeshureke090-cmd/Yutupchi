@@ -11,10 +11,10 @@ interface Props {
 }
 
 const STEPS = [
-  'Kengaytma papkasini kompyuteringizga yuklab oling',
-  'Chrome\'da chrome://extensions sahifasini ochib, "Developer mode"ni yoqing',
-  '"Load unpacked" bosib, extension papkasini tanlang',
-  'flow.google.com\'ga Google akkauntingiz bilan kiring',
+  'Kengaytmani (.zip) yuklab oling (v1.1.0 — "+ Новый проект" tugmasini avtomatik bosadi)',
+  'Kompyuterda Chrome (yoki telefonda Mises / Kiwi Browser) ichida chrome://extensions sahifasini ochib, "Developer mode"ni yoqing',
+  '"Load unpacked" (yoki "+ from .zip") bosib, kengaytmani yuklang',
+  'flow.google.com\'ga Google akkauntingiz bilan kiring — kengaytma o\'zi "+ Новый проект" bosib, promptni yuboradi',
 ];
 
 export default function FlowExtensionCard({ status, version, onRecheck, accent }: Props) {
@@ -29,14 +29,14 @@ export default function FlowExtensionCard({ status, version, onRecheck, accent }
         <div className="flex items-center gap-2.5">
           <Check size={15} className="shrink-0 text-green-400" />
           <p className="text-[13px] font-medium text-green-300">
-            Flow Bridge ulandi
+            Flow Bridge ulandi (+ Новый проект avtomatik bosiladi)
           </p>
           {version && (
             <span className="badge badge-neutral ml-auto shrink-0 text-[10px]">v{version}</span>
           )}
         </div>
         <p className="mt-1.5 text-[11px] leading-[1.5] text-[var(--text-muted)]">
-          Promptlar to&apos;g&apos;ridan-to&apos;g&apos;ri flow.google.com&apos;ga yuboriladi — o&apos;z Flow kreditingiz ishlatiladi.
+          Promptlar avtomatik flow.google.com&apos;dagi &quot;+ Новый проект&quot; ichiga yozilib generatsiya qilinadi.
         </p>
       </motion.div>
     );
@@ -68,10 +68,13 @@ export default function FlowExtensionCard({ status, version, onRecheck, accent }
           <Chrome size={18} />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="text-[14px] font-semibold text-white">Flow Bridge kengaytmasi kerak</p>
+          <p className="text-[14px] font-semibold text-white">
+            Flow&apos;da &quot;+ Новый проект&quot; va promptni avtomatik bosish uchun Flow Bridge (v1.1.0) kerak
+          </p>
           <p className="mt-1 text-[12px] leading-[1.55] text-[var(--text-tertiary)]">
-            flow.google.com&apos;da public API yo&apos;q, shuning uchun promptlarni yuborish uchun
-            Chrome kengaytmasi ishlatiladi. Bir marta o&apos;rnatiladi.
+            Brauzer xavfsizligi sababli oddiy veb-sahifa boshqa sayt (flow.google.com) ichidagi tugmalarni
+            kengaytmasiz bosa olmaydi. Telefonda <strong>Mises Browser</strong> yoki <strong>Kiwi Browser</strong>,
+            kompyuterda esa <strong>Chrome</strong> orqali kengaytmani bir marta o&apos;rnating.
           </p>
         </div>
       </div>
@@ -96,7 +99,7 @@ export default function FlowExtensionCard({ status, version, onRecheck, accent }
           download
           className="btn btn-primary btn-sm"
         >
-          <Download size={14} /> Kengaytmani yuklab olish
+          <Download size={14} /> Kengaytmani yuklab olish (v1.1.0)
         </a>
         <button type="button" onClick={onRecheck} className="btn btn-secondary btn-sm">
           <RefreshCw size={14} /> Qayta tekshirish

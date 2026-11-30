@@ -1,15 +1,13 @@
 /**
- * NurAuto Flow Bridge — orkestrator.
+ * NurAuto Flow Bridge — orkestrator (v1.1.0).
  *
  * NurAuto sahifasidan promptlar ro'yxatini oladi, flow.google.com tablarida
+ * (agar bosh sahifada bo'lsa "+ Новый проект" tugmasini avtomatik bosib)
  * navbat bilan generatsiya qiladi va natijalarni oqim tarzida qaytaradi.
- *
- * Batch mantiqi: 20 talik rounddan boshlanadi. Flow kredit/limit haqida
- * xabar bersa — 8 talikka tushadi, keyin yarmiga kamayadi (4, 2).
  */
 
 const FLOW_URL = 'https://flow.google.com/';
-const FLOW_MATCH = ['https://flow.google.com/*', 'https://labs.google/fx/tools/flow*'];
+const FLOW_MATCH = ['https://flow.google.com/*', 'https://labs.google/*'];
 
 const DEFAULTS = {
   batchSize: 20,
@@ -37,7 +35,7 @@ async function findFlowTabs() {
   return tabs.filter((t) => t.id !== undefined);
 }
 
-/** Kerakli sonda Flow tabini tayyorlash */
+/** Kerakli sonda Flow tabini tayyorlash va "+ Новый проект" ichiga kirish */
 async function ensureFlowTabs(count) {
   let tabs = await findFlowTabs();
 
@@ -47,10 +45,12 @@ async function ensureFlowTabs(count) {
     await waitForTabReady(created.id);
   }
 
-  // Har bir tab agent javob berishini tekshiramiz
   const ready = [];
   for (const tab of tabs.slice(0, count)) {
-    if (await pingTab(tab.id)) ready.push(tab);
+    if (await pingTab(tab.id)) {
+      await ensureProjectOnTab(tab.id);
+      ready.push(tab);
+    }
   }
 
   return ready;
@@ -65,7 +65,6 @@ function waitForTabReady(tabId, timeoutMs = 45000) {
       try {
         const tab = await chrome.tabs.get(tabId);
         if (tab.status === 'complete') {
-          // Agent yuklanishi uchun qo'shimcha vaqt
           await sleep(2500);
           resolve(true);
           return;
@@ -81,7 +80,7 @@ function waitForTabReady(tabId, timeoutMs = 45000) {
   });
 }
 
-async function pingTab(tabId, attempts = 3) {
+async function pingTab(tabId, attempts = 5) {
   for (let i = 0; i < attempts; i++) {
     try {
       const res = await chrome.tabs.sendMessage(tabId, { type: 'FLOW_PING' });
@@ -92,23 +91,52 @@ async function pingTab(tabId, attempts = 3) {
   return false;
 }
 
-/** Bitta elementni bitta tabda generatsiya qilish */
-async function generateOnTab(tabId, item, timeoutMs) {
-  try {
-    const res = await chrome.tabs.sendMessage(tabId, {
-      type: 'FLOW_GENERATE',
-      item,
-      timeoutMs,
-    });
-    return res || { ok: false, error: 'Agent javob bermadi' };
-  } catch (err) {
-    return { ok: false, error: err?.message || 'Tab bilan aloqa yo\'q' };
+/**
+ * Tab bosh sahifada ("+ Новый проект") turgan bo'lsa, uni bosib loyiha oynasiga o'tkazish.
+ * Agar bosish natijasida sahifa yangilansa (navigation), qayta yuklanishini kutadi.
+ */
+async function ensureProjectOnTab(tabId) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await chrome.tabs.sendMessage(tabId, {
+        type: 'FLOW_ENSURE_PROJECT',
+        timeoutMs: 18000,
+      });
+      if (res?.ok) return true;
+    } catch {
+      // "+ Новый проект" bosilganda sahifa boshqa URL'ga o'tgan bo'lishi mumkin
+      await waitForTabReady(tabId, 20000);
+    }
+    await sleep(1500);
   }
+  return false;
+}
+
+/** Bitta elementni bitta tabda generatsiya qilish (qayta urinish bilan) */
+async function generateOnTab(tabId, item, timeoutMs) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      await ensureProjectOnTab(tabId);
+      const res = await chrome.tabs.sendMessage(tabId, {
+        type: 'FLOW_GENERATE',
+        item,
+        timeoutMs,
+      });
+      if (res) return res;
+    } catch (err) {
+      if (attempt < 2) {
+        await waitForTabReady(tabId, 15000);
+        await sleep(1500);
+        continue;
+      }
+      return { ok: false, error: err?.message || 'Tab bilan aloqa yo\'q' };
+    }
+  }
+  return { ok: false, error: 'Agent javob bermadi' };
 }
 
 /**
  * Asosiy ish: promptlarni roundlarga bo'lib generatsiya qilish.
- * `emit` har bir hodisani NurAuto sahifasiga yuboradi.
  */
 async function runJob(jobId, items, emit) {
   const cfg = await getSettings();
@@ -121,9 +149,9 @@ async function runJob(jobId, items, emit) {
   const total = items.length;
   const queue = [...items];
 
-  emit({ type: 'PROGRESS', done, total, batchSize, message: `${total} ta prompt — Flow tayyorlanmoqda...` });
+  emit({ type: 'PROGRESS', done, total, batchSize, message: `${total} ta prompt — Flow va "+ Новый проект" tayyorlanmoqda...` });
 
-  const tabs = await ensureFlowTabs(Math.min(cfg.concurrency, Math.max(1, batchSize)));
+  const tabs = await ensureFlowTabs(Math.min(cfg.concurrency, Math.max(1, Math.min(batchSize, items.length))));
 
   if (tabs.length === 0) {
     emit({ type: 'ERROR', error: 'Flow tabi ochilmadi yoki tizimga kirilmagan. flow.google.com\'ga kirib, qayta urinib ko\'ring.' });
@@ -133,14 +161,13 @@ async function runJob(jobId, items, emit) {
 
   emit({
     type: 'PROGRESS', done, total, batchSize,
-    message: `${tabs.length} ta Flow oynasi tayyor — ${batchSize} talik batch boshlanmoqda`,
+    message: `${tabs.length} ta Flow oynasi tayyor — generatsiya boshlanmoqda`,
   });
 
   while (queue.length > 0 && !state.cancelled) {
     const round = queue.splice(0, batchSize);
     let roundLimited = false;
 
-    // Tab pool: har bir tab navbatdan element oladi
     const pool = round.slice();
 
     const worker = async (tab) => {
@@ -152,7 +179,6 @@ async function runJob(jobId, items, emit) {
 
         if (res.rateLimited) {
           roundLimited = true;
-          // Ishlanmagan elementlarni navbatga qaytaramiz
           queue.unshift(item, ...pool.splice(0));
           return;
         }
@@ -252,7 +278,6 @@ chrome.runtime.onConnect.addListener((port) => {
   });
 
   port.onDisconnect.addListener(() => {
-    // Sahifa yopilsa barcha joblarni to'xtatamiz
     for (const state of jobs.values()) state.cancelled = true;
   });
 });

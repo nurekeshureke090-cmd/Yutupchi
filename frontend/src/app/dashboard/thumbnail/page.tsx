@@ -18,6 +18,7 @@ import {
   Eye,
   EyeOff,
   X,
+  Wand2,
 } from 'lucide-react';
 import StepHeader from '@/components/dashboard/StepHeader';
 import NextStepCard from '@/components/dashboard/NextStepCard';
@@ -53,10 +54,11 @@ export default function ThumbnailPage() {
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [copiedText, setCopiedText] = useState(false);
 
-  // Flow states
+  // Flow & AI image states
   const [extStatus, setExtStatus] = useState<ExtStatus>('checking');
   const [extVersion, setExtVersion] = useState<string | null>(null);
   const [flowGenerating, setFlowGenerating] = useState(false);
+  const [directGenerating, setDirectGenerating] = useState(false);
   const [flowProgress, setFlowProgress] = useState<FlowProgress | null>(null);
   const [customPrompt, setCustomPrompt] = useState('');
   const [showOverlay, setShowOverlay] = useState(true);
@@ -147,11 +149,55 @@ export default function ThumbnailPage() {
   }, [idea, pipelineResearch, pipelineAnalysis, setPipelineThumbnail]);
 
   /**
+   * Shu sahifaning o'zida 16:9 rasm yaratish (kengaytmasiz / mobil Chrome uchun)
+   */
+  const handleDirectImageGenerate = useCallback(async () => {
+    if (!thumb) return;
+    const activePrompt = (customPrompt || thumb.prompt).trim();
+    if (!activePrompt) {
+      toast.error('Prompt bo\'sh bo\'lmasligi kerak');
+      return;
+    }
+
+    setError('');
+    setDirectGenerating(true);
+    toast.loading('16:9 miniatyura rasmi yaratilmoqda...', { id: 'thumb-direct' });
+
+    try {
+      const res = await fetch('/api/image-gen', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: activePrompt }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success || !json?.data?.imageUrl) {
+        throw new Error(json?.message || 'Rasm yaratishda xatolik');
+      }
+
+      const updated: Thumbnail = {
+        ...thumb,
+        prompt: activePrompt,
+        imageUrl: json.data.imageUrl,
+      };
+      setThumb(updated);
+      setPipelineThumbnail(updated);
+      toast.success('Miniatyura rasmi tayyor!', { id: 'thumb-direct' });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Rasm yaratishda xatolik';
+      setError(msg);
+      toast.error(msg, { id: 'thumb-direct' });
+    } finally {
+      setDirectGenerating(false);
+    }
+  }, [thumb, customPrompt, setPipelineThumbnail]);
+
+  /**
    * Google Flow (flow.google.com) orqali rasm generatsiya qilish:
-   * 1) Agar Chrome'da NurAuto Flow Bridge kengaytmasi ulangan bo'lsa —
-   *    avtomatik flow.google.com'ni ochib promptni yuboradi va rasmni shu sahifaga qaytaradi.
-   * 2) Agar kengaytma o'rnatilmagan bo'lsa (yoki mobil Chrome'da bo'lsa) —
-   *    promptni avtomatik buferga nusxalab, flow.google.com'ni yangi tabda ochadi.
+   * 1) Agar Chrome'da NurAuto Flow Bridge v1.1.0 kengaytmasi ulangan bo'lsa —
+   *    avtomatik flow.google.com'ni ochadi, "+ Новый проект" tugmasini o'zi bosadi,
+   *    promptni yozib Generate qiladi va rasmni shu sahifaga qaytaradi.
+   * 2) Agar kengaytma o'rnatilmagan bo'lsa (masalan, oddiy Android Chrome'da) —
+   *    shu sahifaning o'zida avtomatik 16:9 rasm yaratadi (va promptni buferga nusxalaydi).
    */
   const handleFlowGenerate = useCallback(async () => {
     if (!thumb) return;
@@ -167,11 +213,8 @@ export default function ThumbnailPage() {
     if (!alive) {
       setExtStatus('missing');
       await copyTextToClipboard(activePrompt);
-      window.open(FLOW_URL, '_blank', 'noopener,noreferrer');
-      toast.success(
-        'Prompt nusxalandi va flow.google.com ochildi! Flow oynasiga joylab (Paste) rasm yarating.',
-        { duration: 5000 }
-      );
+      // Kengaytma yo'q bo'lsa (masalan Android Chrome'da), shu sahifaning o'zida rasm yaratamiz!
+      await handleDirectImageGenerate();
       return;
     }
 
@@ -182,9 +225,9 @@ export default function ThumbnailPage() {
       current: 0,
       total: 1,
       batchSize: 1,
-      message: 'flow.google.com ochilmoqda va prompt yuborilmoqda...',
+      message: 'flow.google.com da "+ Новый проект" ochilmoqda va prompt yuborilmoqda...',
     });
-    toast.loading('Google Flow orqali miniatyura rasmi yaratilmoqda...', { id: 'thumb-flow' });
+    toast.loading('Google Flow (+ Новый проект) orqali rasm yaratilmoqda...', { id: 'thumb-flow' });
 
     try {
       let generatedDataUrl: string | null = null;
@@ -244,14 +287,17 @@ export default function ThumbnailPage() {
       setFlowGenerating(false);
       setFlowProgress(null);
     }
-  }, [thumb, customPrompt, setPipelineThumbnail]);
+  }, [thumb, customPrompt, setPipelineThumbnail, handleDirectImageGenerate]);
 
   const handleOpenFlowDirect = async () => {
     if (!thumb) return;
     const activePrompt = (customPrompt || thumb.prompt).trim();
     await copyTextToClipboard(activePrompt);
     window.open(FLOW_URL, '_blank', 'noopener,noreferrer');
-    toast.success('Prompt nusxalandi va flow.google.com ochildi!');
+    toast.success(
+      'Prompt nusxalandi! flow.google.com da "+ Новый проект" bosib, promptni joylang (Paste).',
+      { duration: 5000 }
+    );
   };
 
   const handleUploadFromDevice = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -412,6 +458,8 @@ export default function ThumbnailPage() {
     </motion.div>
   );
 
+  const isBusy = flowGenerating || directGenerating;
+
   return (
     <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="max-w-5xl space-y-6">
       <StepHeader
@@ -495,17 +543,17 @@ export default function ThumbnailPage() {
               {/* Status badge on corner */}
               <div className="absolute top-3 left-3 z-20 flex items-center gap-2">
                 <span className={`badge text-[10px] ${thumb.imageUrl ? 'badge-success' : 'badge-warning'}`}>
-                  {thumb.imageUrl ? '✓ Flow rasmi tayyor' : '⚡ Rasm hali yaratilmagan'}
+                  {thumb.imageUrl ? '✓ Rasm tayyor (16:9)' : '⚡ Rasm hali yaratilmagan'}
                 </span>
               </div>
             </div>
           </div>
 
-          {/* Flow Image Action Bar directly under preview */}
+          {/* Image Generation Action Bar */}
           <div className="card space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-[12px] font-semibold text-white">
-                Google Flow orqali rasm generatsiyasi (flow.google.com)
+                Miniatyura rasmini yaratish
               </p>
               <button
                 type="button"
@@ -538,15 +586,17 @@ export default function ThumbnailPage() {
               <motion.button
                 type="button"
                 onClick={handleFlowGenerate}
-                disabled={flowGenerating}
+                disabled={isBusy}
                 whileHover={{ scale: 1.01 }}
                 whileTap={{ scale: 0.98 }}
                 className="btn btn-primary w-full min-h-[44px]"
               >
-                {flowGenerating ? (
-                  <><Loader2 size={15} className="animate-spin" /> Flow ishlamoqda...</>
+                {isBusy ? (
+                  <><Loader2 size={15} className="animate-spin" /> Rasm yaratilmoqda...</>
+                ) : extStatus === 'ready' ? (
+                  <><Zap size={15} /> Flow&apos;da avtomatik yaratish</>
                 ) : (
-                  <><Zap size={15} /> Flow&apos;da rasm yaratish</>
+                  <><Wand2 size={15} /> Shu yerda rasm yaratish (AI)</>
                 )}
               </motion.button>
 
@@ -557,7 +607,7 @@ export default function ThumbnailPage() {
                 whileTap={{ scale: 0.98 }}
                 className="btn btn-secondary w-full min-h-[44px]"
               >
-                <ExternalLink size={15} /> flow.google.com&apos;ni ochish
+                <ExternalLink size={15} /> flow.google.com (Prompt nusxalanadi)
               </motion.button>
             </div>
 
@@ -642,15 +692,15 @@ export default function ThumbnailPage() {
           <div>
             <p className="section-eyebrow mb-0">{t.aiPrompt} (Google Flow uchun)</p>
             <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
-              Promptni xohlasangiz tahrirlab, to&apos;g&apos;ridan-to&apos;g&apos;ri flow.google.com&apos;ga yuboring
+              Promptni tahrirlab, shu yerda rasm yarating yoki Flow Bridge kengaytmasi orqali flow.google.com&apos;ga yuboring
             </p>
           </div>
           <div className="flex items-center gap-2">
             <motion.button onClick={copyPrompt} whileTap={{ scale: 0.95 }} className="btn btn-ghost btn-sm">
               {copiedPrompt ? <><Check size={14} /> {uz.common.copied}</> : <><Copy size={14} /> {uz.common.copy}</>}
             </motion.button>
-            <motion.button onClick={handleFlowGenerate} disabled={flowGenerating} whileTap={{ scale: 0.95 }} className="btn btn-primary btn-sm">
-              <Zap size={14} /> Flow&apos;ga yuborish
+            <motion.button onClick={handleFlowGenerate} disabled={isBusy} whileTap={{ scale: 0.95 }} className="btn btn-primary btn-sm">
+              <Zap size={14} /> Rasm yaratish
             </motion.button>
           </div>
         </div>
