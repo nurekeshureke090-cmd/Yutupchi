@@ -4,7 +4,7 @@ import { Communicate } from 'edge-tts-universal';
 export const runtime = 'nodejs';
 export const maxDuration = 60;
 
-export interface VoiceDef {
+interface VoiceDef {
   id: string;
   name: string;
   gender: 'Male' | 'Female';
@@ -13,7 +13,7 @@ export interface VoiceDef {
   googleTl?: string;
 }
 
-export const FREE_TTS_LANGUAGES: Record<
+const FREE_TTS_LANGUAGES: Record<
   'uz' | 'en' | 'ru' | 'es',
   { name: string; voices: VoiceDef[] }
 > = {
