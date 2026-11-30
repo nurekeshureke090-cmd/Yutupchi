@@ -24,7 +24,8 @@
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "react-hot-toast": "^2.6.0",
-    "remotion": "^4.0.548"
+    "remotion": "^4.0.548",
+    "esbuild": "^0.25.10"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.3.0",
@@ -33,7 +34,6 @@
     "@types/node": "^22.0.0",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
-    "esbuild": "^0.25.10",
     "eslint": "^9.25.0",
     "eslint-config-next": "^15.3.0",
     "postcss": "^8.5.0",
