@@ -1,0 +1,60 @@
+import type { NextConfig } from "next";
+
+const nextConfig: NextConfig = {
+  reactStrictMode: true,
+  poweredByHeader: false,
+  async rewrites() {
+    if (process.env.VERCEL) return [];
+    const backend = "http://localhost:4502";
+    return [
+      { source: "/api/:path*", destination: `${backend}/:path*` },
+      { source: "/auth/:path*", destination: `${backend}/auth/:path*` },
+      { source: "/youtube/:path*", destination: `${backend}/youtube/:path*` },
+      { source: "/research/:path*", destination: `${backend}/research/:path*` },
+      { source: "/ai/:path*", destination: `${backend}/ai/:path*` },
+      { source: "/video-ideas/:path*", destination: `${backend}/video-ideas/:path*` },
+      { source: "/script/:path*", destination: `${backend}/script/:path*` },
+      { source: "/thumbnail/:path*", destination: `${backend}/thumbnail/:path*` },
+      { source: "/support/:path*", destination: `${backend}/support/:path*` },
+      { source: "/image/:path*", destination: `${backend}/image/:path*` },
+      { source: "/audio/:path*", destination: `${backend}/audio/:path*` },
+      { source: "/video/:path*", destination: `${backend}/video/:path*` },
+      { source: "/model-settings/:path*", destination: `${backend}/model-settings/:path*` },
+      { source: "/jobs/:path*", destination: `${backend}/jobs/:path*` },
+      { source: "/storage/:path*", destination: `${backend}/storage/:path*` },
+      { source: "/health", destination: `${backend}/health` },
+      { source: "/api-docs/:path*", destination: `${backend}/api-docs/:path*` },
+    ];
+  },
+  headers: async () => [
+    {
+      source: "/(.*)",
+      headers: [
+        { key: "X-Content-Type-Options", value: "nosniff" },
+        { key: "X-Frame-Options", value: "DENY" },
+        { key: "X-XSS-Protection", value: "1; mode=block" },
+        { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+        {
+          key: "Permissions-Policy",
+          value: "camera=(), microphone=(), geolocation=(), interest-cohort=()",
+        },
+        {
+          key: "Content-Security-Policy",
+          value: [
+            "default-src 'self'",
+            "script-src 'self' 'unsafe-eval' 'unsafe-inline'",
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+            "img-src 'self' data: blob: https://*.googleusercontent.com https://*.google.com",
+            "media-src 'self' data: blob: https://pyksel.com.uz http://localhost:4502 http://162.35.181.170:4502",
+            "font-src 'self' https://fonts.gstatic.com",
+            "connect-src 'self' http://localhost:4502 http://162.35.181.170:4502 https://*.e2b.app",
+            "navigate-src 'self' http://localhost:4502 http://162.35.181.170:4502 https://accounts.google.com https://flow.google.com https://*.e2b.app",
+            "frame-ancestors 'none'",
+          ].join("; "),
+        },
+      ],
+    },
+  ],
+};
+
+export default nextConfig;
