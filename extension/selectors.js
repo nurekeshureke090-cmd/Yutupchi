@@ -22,6 +22,8 @@ const FLOW_SELECTORS = {
 
   /** Prompt kiritiladigan joy */
   promptInput: [
+    'textarea[placeholder*="Что вы хотите" i]',
+    'textarea[placeholder*="хотите создать" i]',
     'textarea[placeholder*="prompt" i]',
     'textarea[aria-label*="prompt" i]',
     'textarea[placeholder*="Generate" i]',

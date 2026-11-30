@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         NurAuto Flow Bridge (Auto + Новый проект & Prompt)
+// @name         NurAuto Flow Bridge (Auto + Новый проект, 20->8 Batch & Next)
 // @namespace    https://nurautoklentga.vercel.app/
-// @version      1.2.0
-// @description  Avtomatik ravishda flow.google.com da "+ Новый проект" tugmasini bosadi, promptni kiritadi va natijani NurAuto studiyasiga qaytaradi.
+// @version      1.3.0
+// @description  flow.google.com da "+ Новый проект" bosadi, barcha promptlarni bitta xabarda yuborib "20 tasini birdaniga generatsiya qil va davom et" deydi, limitdan keyin avtomatik "Next (8 tadan davom et)" yuboradi.
 // @author       NurAuto
 // @match        https://nurautoklentga.vercel.app/*
 // @match        https://*.vercel.app/*
@@ -21,7 +21,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.2.0';
+  const VERSION = '1.3.0';
   const JOB_KEY = 'nurauto_flow_job_v1';
   const EVENT_KEY = 'nurauto_flow_event_v1';
   const pageWin = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
@@ -63,18 +63,21 @@
   if (!isFlowSite) {
     function injectMeta() {
       const head = document.head || document.documentElement;
-      if (!document.querySelector('meta[name="nurauto-flow-extension"]')) {
-        const m1 = document.createElement('meta');
+      let m1 = document.querySelector('meta[name="nurauto-flow-extension"]');
+      if (!m1) {
+        m1 = document.createElement('meta');
         m1.name = 'nurauto-flow-extension';
-        m1.content = VERSION;
         head.appendChild(m1);
       }
-      if (!document.querySelector('meta[name="nurauto-flow-ext"]')) {
-        const m2 = document.createElement('meta');
+      m1.content = VERSION;
+
+      let m2 = document.querySelector('meta[name="nurauto-flow-ext"]');
+      if (!m2) {
+        m2 = document.createElement('meta');
         m2.name = 'nurauto-flow-ext';
-        m2.content = VERSION;
         head.appendChild(m2);
       }
+      m2.content = VERSION;
     }
     injectMeta();
 
@@ -129,8 +132,11 @@
       const job = {
         id: jobId || 'job-' + Date.now(),
         items,
-        currentIndex: 0,
-        status: 'pending',
+        stage: 'need_initial_send',
+        capturedCount: 0,
+        capturedUrls: [],
+        batchesSent: 0,
+        lastSentAt: 0,
         createdAt: Date.now(),
       };
       setStore(JOB_KEY, job);
@@ -140,8 +146,8 @@
         jobId: job.id,
         done: 0,
         total: items.length,
-        batchSize: items.length,
-        message: 'flow.google.com ochilmoqda va "+ Новый проект" bosilmoqda...',
+        batchSize: 20,
+        message: 'flow.google.com ochilmoqda va barcha promptlar bitta ro\'yxatda yuborilmoqda...',
       });
 
       const targetUrl = 'https://labs.google/fx/ru/tools/flow';
@@ -156,7 +162,6 @@
       }
     }
 
-    // Poll shared DOM attribute for jobs triggered by the React app
     setInterval(() => {
       injectMeta();
       const evt = getStore(EVENT_KEY);
@@ -247,6 +252,8 @@
 
   function findPromptInput() {
     const selectors = [
+      'textarea[placeholder*="Что вы хотите" i]',
+      'textarea[placeholder*="хотите создать" i]',
       'textarea[placeholder*="Опишите" i]',
       'textarea[placeholder*="Введите" i]',
       'textarea[placeholder*="Создайте" i]',
@@ -295,6 +302,45 @@
     return null;
   }
 
+  /**
+   * Check if Google Flow is currently busy generating ("Остановить" button or "%" progress visible)
+   */
+  function isFlowGenerating() {
+    const buttons = document.querySelectorAll('button, [role="button"]');
+    for (const btn of buttons) {
+      if (!isVisible(btn)) continue;
+      const txt = (
+        (btn.innerText || btn.textContent || '') +
+        ' ' +
+        (btn.getAttribute('aria-label') || '') +
+        ' ' +
+        (btn.getAttribute('title') || '')
+      )
+        .trim()
+        .toLowerCase();
+      if (
+        txt === 'остановить' ||
+        txt.includes('остановить') ||
+        txt === 'stop' ||
+        txt.includes('stop generating')
+      ) {
+        return true;
+      }
+    }
+
+    // Also check for active percentage indicator like "99 %" or "45 %" on cards
+    const allSpans = document.querySelectorAll('span, div');
+    for (const el of allSpans) {
+      if (el.children.length > 0) continue;
+      const t = (el.textContent || '').trim();
+      if (/^\d{1,2}\s*%$/.test(t) && isVisible(el)) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
   function setPromptValue(el, text) {
     el.focus();
     if (el.isContentEditable || el.getAttribute('contenteditable') === 'true') {
@@ -331,6 +377,59 @@
   }
 
   function findSubmitButton(inputEl) {
+    // Never click submit if "Остановить" is visible!
+    if (isFlowGenerating()) return null;
+
+    const forbidden = [
+      'остановить',
+      'stop',
+      'cancel',
+      'отмена',
+      'новый проект',
+      'new project',
+      'корзина',
+      'свернуть',
+      'collapse',
+      'trash',
+      'add',
+      'добавить',
+      'прикрепить',
+    ];
+
+    if (inputEl) {
+      const inputRect = inputEl.getBoundingClientRect();
+      let parent = inputEl.parentElement;
+      for (let i = 0; i < 5 && parent; i++) {
+        const localBtns = Array.from(
+          parent.querySelectorAll('button:not([disabled]), [role="button"]:not([aria-disabled="true"])')
+        ).filter((btn) => {
+          if (!isVisible(btn)) return false;
+          const label = (
+            (btn.innerText || btn.textContent || '') +
+            ' ' +
+            (btn.getAttribute('aria-label') || '') +
+            ' ' +
+            (btn.getAttribute('title') || '')
+          )
+            .trim()
+            .toLowerCase();
+          if (label === '+') return false;
+          if (forbidden.some((f) => label.includes(f))) return false;
+          const r = btn.getBoundingClientRect();
+          // Skip "+" attachment button on the far left of the input box
+          if (r.left < inputRect.left + 48 && label.length <= 2) return false;
+          return true;
+        });
+
+        if (localBtns.length > 0) {
+          // Pick the rightmost button inside the prompt box (the Send button)
+          localBtns.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
+          return localBtns[localBtns.length - 1];
+        }
+        parent = parent.parentElement;
+      }
+    }
+
     const words = [
       'создать',
       'сгенерировать',
@@ -338,12 +437,9 @@
       'generate',
       'create',
       'submit',
-      'run',
       'arrow_upward',
       'arrow_forward',
       'send',
-      'auto_awesome',
-      'spark',
     ];
     const buttons = document.querySelectorAll('button:not([disabled]), [role="button"]:not([aria-disabled="true"])');
     for (const btn of buttons) {
@@ -357,54 +453,70 @@
       )
         .trim()
         .toLowerCase();
+      if (forbidden.some((f) => label.includes(f))) continue;
       if (words.some((w) => label.includes(w))) {
-        if (!label.includes('новый проект') && !label.includes('new project')) {
-          return btn;
-        }
-      }
-    }
-
-    if (inputEl) {
-      let parent = inputEl.parentElement;
-      for (let i = 0; i < 5 && parent; i++) {
-        const localBtns = Array.from(parent.querySelectorAll('button:not([disabled])')).filter(isVisible);
-        if (localBtns.length > 0) {
-          return localBtns[localBtns.length - 1];
-        }
-        parent = parent.parentElement;
+        return btn;
       }
     }
     return null;
   }
 
-  function snapshotMediaUrls() {
-    const set = new Set();
-    const els = document.querySelectorAll('img[src], video[src], video source[src]');
-    for (const el of els) {
-      const src = el.currentSrc || el.src || el.getAttribute('src');
-      if (src) set.add(src);
+  /**
+   * Build ONE single master prompt containing all prompts numbered 1..N
+   * plus the instruction to generate 20 at once and continue.
+   */
+  function buildMasterBatchPrompt(items) {
+    if (items.length === 1) {
+      return `${items[0].prompt}\n\nUshbu prompt bo'yicha 16:9 formatda 1 ta rasm generatsiya qil.`;
     }
-    return set;
+
+    const numberedList = items
+      .map((item, idx) => `${idx + 1}. ${item.prompt}`)
+      .join('\n\n');
+
+    return (
+      `Quyidagi ${items.length} ta sahna uchun barcha rasm promptlari ro'yxati:\n\n` +
+      `${numberedList}\n\n` +
+      `MUHIM TOPSHIRIQ: Yuqoridagi promptlarning har biri uchun 1 tadan (16:9 formatda) jami 20 tasini birdaniga generatsiya qil va to'xtamasdan davom et! (Generate 20 images at once for the numbered prompts above, 1 image per prompt in 16:9 aspect ratio, and continue!)`
+    );
   }
 
-  async function waitForNewMedia(beforeSet, timeoutMs) {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      const els = document.querySelectorAll('img[src], video[src], video source[src]');
-      for (const el of els) {
-        const src = el.currentSrc || el.src || el.getAttribute('src');
-        if (!src || beforeSet.has(src)) continue;
-        if (src.startsWith('data:image/svg')) continue;
-        // Skip small avatars/icons
-        if (el.tagName === 'IMG' && el.naturalWidth > 0 && el.naturalWidth < 200) continue;
-        return {
-          src,
-          isVideo: el.tagName === 'VIDEO' || el.tagName === 'SOURCE',
-        };
-      }
-      await sleep(1000);
+  /**
+   * Build the "Next" continuation prompt when the 20-image limit pauses and asks to continue with 8 at a time.
+   */
+  function buildNextContinuationPrompt(items, startIdx) {
+    const remaining = items.slice(startIdx, startIdx + 8);
+    if (remaining.length === 0) {
+      return 'Next — qolgan rasmlarni 8 tadan birdaniga generatsiya qilishda davom et! (Continue generating the next 8 images at once!)';
     }
-    return null;
+    const subList = remaining
+      .map((item, idx) => `${startIdx + idx + 1}. ${item.prompt}`)
+      .join('\n');
+
+    return (
+      `Next — ha, keyingi 8 tasini birdaniga generatsiya qilishda davom et! (Continue generating the next batch of 8 images at once):\n\n` +
+      `${subList}`
+    );
+  }
+
+  function getGeneratedImageUrls() {
+    const urls = [];
+    const imgs = document.querySelectorAll('img[src]');
+    for (const img of imgs) {
+      const src = img.currentSrc || img.src || img.getAttribute('src');
+      if (!src) continue;
+      if (src.startsWith('data:image/svg')) continue;
+      const rect = img.getBoundingClientRect();
+      const w = img.naturalWidth || rect.width;
+      const h = img.naturalHeight || rect.height;
+      // Only include real generated images, not tiny icons/avatars
+      if (w >= 180 && h >= 100) {
+        if (!urls.includes(src)) {
+          urls.push(src);
+        }
+      }
+    }
+    return urls;
   }
 
   async function fetchAsBase64(src) {
@@ -436,119 +548,228 @@
     banner.textContent = '⚡ NurAuto: ' + text;
   }
 
+  async function sendTextToFlowChat(text) {
+    const input = findPromptInput();
+    if (!input) return false;
+    if (isFlowGenerating()) return false;
+
+    setPromptValue(input, text);
+    await sleep(650);
+
+    if (isFlowGenerating()) return false;
+
+    const submitBtn = findSubmitButton(input);
+    if (submitBtn) {
+      humanClick(submitBtn);
+    } else {
+      input.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Enter',
+          code: 'Enter',
+          keyCode: 13,
+          which: 13,
+          bubbles: true,
+        })
+      );
+    }
+    return true;
+  }
+
   let busy = false;
 
   async function processActiveJob() {
     if (busy) return;
     const job = getStore(JOB_KEY);
     if (!job || !Array.isArray(job.items) || job.items.length === 0) return;
-    if (Date.now() - (job.createdAt || 0) > 15 * 60 * 1000) {
-      setStore(JOB_KEY, null);
-      return;
-    }
 
-    const idx = job.currentIndex || 0;
-    if (idx >= job.items.length) {
+    // Ignore jobs older than 30 minutes
+    if (Date.now() - (job.createdAt || 0) > 30 * 60 * 1000) {
       setStore(JOB_KEY, null);
       return;
     }
 
     busy = true;
     try {
-      const currentItem = job.items[idx];
-      showFloatingBanner(`Tayyorlanmoqda (${idx + 1}/${job.items.length})...`);
-
+      // Ensure we are inside a project workspace (click "+ Новый проект" if on dashboard)
       let input = findPromptInput();
       if (!input) {
-        for (let wait = 0; wait < 25; wait++) {
-          input = findPromptInput();
-          if (input) break;
-
-          const newProjBtn = findNewProjectButton();
-          if (newProjBtn) {
-            showFloatingBanner('"+ Новый проект" tugmasi bosilmoqda...');
-            humanClick(newProjBtn);
-            await sleep(2500);
-          } else {
-            await sleep(800);
-          }
+        const newProjBtn = findNewProjectButton();
+        if (newProjBtn) {
+          showFloatingBanner('"+ Новый проект" tugmasi bosilmoqda...');
+          humanClick(newProjBtn);
+          await sleep(2500);
+          busy = false;
+          return;
         }
-      }
-
-      input = findPromptInput();
-      if (!input) {
-        showFloatingBanner('Loyiha oynasi ochilishi kutilmoqda...');
+        showFloatingBanner('Flow loyiha oynasi ochilishi kutilmoqda...');
         busy = false;
         return;
       }
 
-      const beforeMedia = snapshotMediaUrls();
+      // STAGE 1: Send the single combined Master Prompt containing all prompts!
+      if (!job.stage || job.stage === 'need_initial_send') {
+        if (isFlowGenerating()) {
+          showFloatingBanner('Flow band — tugashi kutilmoqda...');
+          busy = false;
+          return;
+        }
 
-      showFloatingBanner(`Prompt yozilmoqda (${idx + 1}/${job.items.length})...`);
-      emitToStudio({
-        type: 'PROGRESS',
-        jobId: job.id,
-        done: idx,
-        total: job.items.length,
-        batchSize: job.items.length,
-        message: `Flow: prompt yozilmoqda (${idx + 1}/${job.items.length})...`,
-      });
+        // Snapshot existing images before we send the master prompt
+        job.baselineUrls = getGeneratedImageUrls();
+        job.capturedUrls = [];
+        job.capturedCount = 0;
 
-      setPromptValue(input, currentItem.prompt);
-      await sleep(700);
-
-      const submitBtn = findSubmitButton(input);
-      showFloatingBanner('Generatsiya boshlanmoqda...');
-      if (submitBtn) {
-        humanClick(submitBtn);
-      } else {
-        input.dispatchEvent(
-          new KeyboardEvent('keydown', {
-            key: 'Enter',
-            code: 'Enter',
-            keyCode: 13,
-            which: 13,
-            bubbles: true,
-          })
+        const masterPrompt = buildMasterBatchPrompt(job.items);
+        showFloatingBanner(
+          `Barcha ${job.items.length} ta prompt bitta xabarda yuborilmoqda (20 talik batch)...`
         );
-      }
 
-      job.currentIndex = idx + 1;
-      setStore(JOB_KEY, job);
+        const sent = await sendTextToFlowChat(masterPrompt);
+        if (sent) {
+          job.stage = 'monitoring_batches';
+          job.batchesSent = 1;
+          job.lastSentAt = Date.now();
+          job.lastNewImageAt = Date.now();
+          setStore(JOB_KEY, job);
 
-      showFloatingBanner(`Generatsiya kutilmoqda (${idx + 1}/${job.items.length})...`);
-      emitToStudio({
-        type: 'PROGRESS',
-        jobId: job.id,
-        done: idx,
-        total: job.items.length,
-        batchSize: job.items.length,
-        message: `Flow'da generatsiya qilinmoqda (${idx + 1}/${job.items.length})...`,
-      });
-
-      const found = await waitForNewMedia(beforeMedia, 120000);
-      if (found && found.src) {
-        try {
-          const mediaData = await fetchAsBase64(found.src);
           emitToStudio({
-            type: 'ITEM',
+            type: 'PROGRESS',
             jobId: job.id,
-            id: currentItem.id,
-            mimeType: mediaData.mimeType,
-            base64: mediaData.base64,
-            isVideo: found.isVideo,
+            done: 0,
+            total: job.items.length,
+            batchSize: 20,
+            message: `Barcha ${job.items.length} ta prompt bitta ro'yxatda Flow'ga yuborildi (generatsiya boshlandi)...`,
           });
-        } catch {}
+          showFloatingBanner(
+            `Yuborildi! Rasmlar generatsiyasi kutilmoqda (0/${job.items.length})...`
+          );
+          await sleep(4000);
+        }
+        busy = false;
+        return;
       }
 
-      if (job.currentIndex >= job.items.length) {
-        emitToStudio({
-          type: 'DONE',
-          jobId: job.id,
-          stats: { done: job.items.length, total: job.items.length, cancelled: false },
-        });
-        showFloatingBanner('Barcha kadrlar tayyor! NurAuto sahifasiga qayting ✓');
-        setStore(JOB_KEY, null);
+      // STAGE 2: Monitor generated images & auto-send "Next (8 tadan davom et)" when batch pauses!
+      if (job.stage === 'monitoring_batches') {
+        const baselineSet = new Set(job.baselineUrls || []);
+        const capturedSet = new Set(job.capturedUrls || []);
+        const currentUrls = getGeneratedImageUrls();
+
+        // Stream any newly completed images back to NurAuto Studio
+        for (const src of currentUrls) {
+          if (baselineSet.has(src) || capturedSet.has(src)) continue;
+          const itemIndex = job.capturedCount || 0;
+          const targetItem = job.items[Math.min(itemIndex, job.items.length - 1)];
+
+          capturedSet.add(src);
+          job.capturedUrls = Array.from(capturedSet);
+          job.capturedCount = (job.capturedCount || 0) + 1;
+          job.lastNewImageAt = Date.now();
+          setStore(JOB_KEY, job);
+
+          try {
+            const mediaData = await fetchAsBase64(src);
+            emitToStudio({
+              type: 'ITEM',
+              jobId: job.id,
+              id: targetItem.id,
+              mimeType: mediaData.mimeType,
+              base64: mediaData.base64,
+              isVideo: false,
+            });
+          } catch {}
+
+          emitToStudio({
+            type: 'PROGRESS',
+            jobId: job.id,
+            done: Math.min(job.capturedCount, job.items.length),
+            total: job.items.length,
+            batchSize: job.batchesSent === 1 ? 20 : 8,
+            message: `Flow'da rasm tayyor bo'ldi (${Math.min(job.capturedCount, job.items.length)}/${job.items.length})`,
+          });
+        }
+
+        // Check if all requested items have been generated!
+        if ((job.capturedCount || 0) >= job.items.length) {
+          emitToStudio({
+            type: 'DONE',
+            jobId: job.id,
+            stats: {
+              done: job.items.length,
+              total: job.items.length,
+              cancelled: false,
+            },
+          });
+          showFloatingBanner(`Barcha ${job.items.length} ta rasm tayyor! ✓`);
+          setStore(JOB_KEY, null);
+          busy = false;
+          return;
+        }
+
+        // Check if Flow is still actively generating ("Остановить" button or "%" indicator)
+        const generatingNow = isFlowGenerating();
+        const msSinceLastSend = Date.now() - (job.lastSentAt || 0);
+
+        if (generatingNow || msSinceLastSend < 12000) {
+          showFloatingBanner(
+            `Generatsiya davom etmoqda (${job.capturedCount || 0}/${job.items.length})...`
+          );
+          busy = false;
+          return;
+        }
+
+        // Flow is no longer showing "Остановить"! Wait 3s and re-verify it really paused
+        await sleep(3000);
+        if (isFlowGenerating()) {
+          busy = false;
+          return;
+        }
+
+        // Re-check if all items finished during the 3s pause
+        if ((job.capturedCount || 0) >= job.items.length) {
+          busy = false;
+          return;
+        }
+
+        // Limit of 20 (or 8) reached and Flow is asking "8 tadan davom etaymi?" -> Send "Next"!
+        const maxBatches = Math.ceil(job.items.length / 4) + 3;
+        if ((job.batchesSent || 1) >= maxBatches) {
+          emitToStudio({
+            type: 'DONE',
+            jobId: job.id,
+            stats: {
+              done: job.capturedCount || 0,
+              total: job.items.length,
+              cancelled: false,
+            },
+          });
+          showFloatingBanner(`Generatsiya yakunlandi (${job.capturedCount || 0}/${job.items.length}) ✓`);
+          setStore(JOB_KEY, null);
+          busy = false;
+          return;
+        }
+
+        const nextPrompt = buildNextContinuationPrompt(job.items, job.capturedCount || 0);
+        showFloatingBanner(
+          `"Next" yuborilmoqda — keyingi 8 ta rasm (${job.capturedCount || 0}/${job.items.length})...`
+        );
+
+        const sentNext = await sendTextToFlowChat(nextPrompt);
+        if (sentNext) {
+          job.batchesSent = (job.batchesSent || 1) + 1;
+          job.lastSentAt = Date.now();
+          setStore(JOB_KEY, job);
+
+          emitToStudio({
+            type: 'PROGRESS',
+            jobId: job.id,
+            done: job.capturedCount || 0,
+            total: job.items.length,
+            batchSize: 8,
+            message: `20 talik limitdan so'ng "Next" (keyingi 8 ta) yuborildi (${job.capturedCount || 0}/${job.items.length})...`,
+          });
+          await sleep(4000);
+        }
       }
     } catch (err) {
       console.error('[NurAuto Userscript Error]', err);
@@ -557,6 +778,6 @@
     }
   }
 
-  setInterval(processActiveJob, 1500);
-  setTimeout(processActiveJob, 800);
+  setInterval(processActiveJob, 1800);
+  setTimeout(processActiveJob, 900);
 })();

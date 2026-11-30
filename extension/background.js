@@ -1,59 +1,21 @@
 /**
- * NurAuto Flow Bridge — orkestrator (v1.1.0).
+ * NurAuto Flow Bridge — orkestrator (v1.3.0).
  *
- * NurAuto sahifasidan promptlar ro'yxatini oladi, flow.google.com tablarida
- * (agar bosh sahifada bo'lsa "+ Новый проект" tugmasini avtomatik bosib)
- * navbat bilan generatsiya qiladi va natijalarni oqim tarzida qaytaradi.
+ * Barcha promptlarni bitta xabarda ("20 tasini birdaniga generatsiya qil va davom et")
+ * yuboradi, 20 talik limitdan so'ng avtomatik "Next (8 tadan davom et)" yuborib,
+ * tayyor rasmlarni oqim tarzida NurAuto sahifasiga qaytaradi.
  */
 
-const FLOW_URL = 'https://flow.google.com/';
+const FLOW_URL = 'https://labs.google/fx/ru/tools/flow';
 const FLOW_MATCH = ['https://flow.google.com/*', 'https://labs.google/*'];
 
-const DEFAULTS = {
-  batchSize: 20,
-  fallbackBatchSize: 8,
-  minBatchSize: 2,
-  concurrency: 3,
-  itemTimeoutMs: 180000,
-  betweenItemsMs: 1200,
-  afterLimitWaitMs: 20000,
-};
-
-/** Faol joblar: jobId → { cancelled } */
 const jobs = new Map();
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function getSettings() {
-  const stored = await chrome.storage.local.get('settings');
-  return { ...DEFAULTS, ...(stored.settings || {}) };
-}
-
-/** Mavjud Flow tablarini topish */
 async function findFlowTabs() {
   const tabs = await chrome.tabs.query({ url: FLOW_MATCH });
   return tabs.filter((t) => t.id !== undefined);
-}
-
-/** Kerakli sonda Flow tabini tayyorlash va "+ Новый проект" ichiga kirish */
-async function ensureFlowTabs(count) {
-  let tabs = await findFlowTabs();
-
-  while (tabs.length < count) {
-    const created = await chrome.tabs.create({ url: FLOW_URL, active: tabs.length === 0 });
-    tabs.push(created);
-    await waitForTabReady(created.id);
-  }
-
-  const ready = [];
-  for (const tab of tabs.slice(0, count)) {
-    if (await pingTab(tab.id)) {
-      await ensureProjectOnTab(tab.id);
-      ready.push(tab);
-    }
-  }
-
-  return ready;
 }
 
 function waitForTabReady(tabId, timeoutMs = 45000) {
@@ -85,16 +47,12 @@ async function pingTab(tabId, attempts = 5) {
     try {
       const res = await chrome.tabs.sendMessage(tabId, { type: 'FLOW_PING' });
       if (res?.ok) return true;
-    } catch { /* agent hali yuklanmagan */ }
+    } catch {}
     await sleep(1500);
   }
   return false;
 }
 
-/**
- * Tab bosh sahifada ("+ Новый проект") turgan bo'lsa, uni bosib loyiha oynasiga o'tkazish.
- * Agar bosish natijasida sahifa yangilansa (navigation), qayta yuklanishini kutadi.
- */
 async function ensureProjectOnTab(tabId) {
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
@@ -104,7 +62,6 @@ async function ensureProjectOnTab(tabId) {
       });
       if (res?.ok) return true;
     } catch {
-      // "+ Новый проект" bosilganda sahifa boshqa URL'ga o'tgan bo'lishi mumkin
       await waitForTabReady(tabId, 20000);
     }
     await sleep(1500);
@@ -112,135 +69,189 @@ async function ensureProjectOnTab(tabId) {
   return false;
 }
 
-/** Bitta elementni bitta tabda generatsiya qilish (qayta urinish bilan) */
-async function generateOnTab(tabId, item, timeoutMs) {
-  for (let attempt = 0; attempt < 3; attempt++) {
+async function ensureSingleFlowTab() {
+  let tabs = await findFlowTabs();
+  if (tabs.length === 0) {
+    const created = await chrome.tabs.create({ url: FLOW_URL, active: true });
+    await waitForTabReady(created.id);
+    tabs = [created];
+  } else {
     try {
-      await ensureProjectOnTab(tabId);
-      const res = await chrome.tabs.sendMessage(tabId, {
-        type: 'FLOW_GENERATE',
-        item,
-        timeoutMs,
-      });
-      if (res) return res;
-    } catch (err) {
-      if (attempt < 2) {
-        await waitForTabReady(tabId, 15000);
-        await sleep(1500);
-        continue;
-      }
-      return { ok: false, error: err?.message || 'Tab bilan aloqa yo\'q' };
-    }
+      await chrome.tabs.update(tabs[0].id, { active: true });
+    } catch {}
   }
-  return { ok: false, error: 'Agent javob bermadi' };
+
+  const tab = tabs[0];
+  if (await pingTab(tab.id)) {
+    await ensureProjectOnTab(tab.id);
+    return tab;
+  }
+  return null;
 }
 
-/**
- * Asosiy ish: promptlarni roundlarga bo'lib generatsiya qilish.
- */
+function buildMasterBatchPrompt(items) {
+  if (items.length === 1) {
+    return `${items[0].prompt}\n\nUshbu prompt bo'yicha 16:9 formatda 1 ta rasm generatsiya qil.`;
+  }
+
+  const numberedList = items
+    .map((item, idx) => `${idx + 1}. ${item.prompt}`)
+    .join('\n\n');
+
+  return (
+    `Quyidagi ${items.length} ta sahna uchun barcha rasm promptlari ro'yxati:\n\n` +
+    `${numberedList}\n\n` +
+    `MUHIM TOPSHIRIQ: Yuqoridagi promptlarning har biri uchun 1 tadan (16:9 formatda) jami 20 tasini birdaniga generatsiya qil va to'xtamasdan davom et! (Generate 20 images at once for the numbered prompts above, 1 image per prompt in 16:9 aspect ratio, and continue!)`
+  );
+}
+
+function buildNextContinuationPrompt(items, startIdx) {
+  const remaining = items.slice(startIdx, startIdx + 8);
+  if (remaining.length === 0) {
+    return 'Next — qolgan rasmlarni 8 tadan birdaniga generatsiya qilishda davom et! (Continue generating the next 8 images at once!)';
+  }
+  const subList = remaining
+    .map((item, idx) => `${startIdx + idx + 1}. ${item.prompt}`)
+    .join('\n');
+
+  return (
+    `Next — ha, keyingi 8 tasini birdaniga generatsiya qilishda davom et! (Continue generating the next batch of 8 images at once):\n\n` +
+    `${subList}`
+  );
+}
+
 async function runJob(jobId, items, emit) {
-  const cfg = await getSettings();
   const state = { cancelled: false };
   jobs.set(jobId, state);
 
-  let batchSize = cfg.batchSize;
-  let limitHitOnce = false;
-  let done = 0;
   const total = items.length;
-  const queue = [...items];
+  emit({
+    type: 'PROGRESS',
+    done: 0,
+    total,
+    batchSize: 20,
+    message: `Flow va "+ Новый проект" tayyorlanmoqda (${total} ta prompt)...`,
+  });
 
-  emit({ type: 'PROGRESS', done, total, batchSize, message: `${total} ta prompt — Flow va "+ Новый проект" tayyorlanmoqda...` });
-
-  const tabs = await ensureFlowTabs(Math.min(cfg.concurrency, Math.max(1, Math.min(batchSize, items.length))));
-
-  if (tabs.length === 0) {
-    emit({ type: 'ERROR', error: 'Flow tabi ochilmadi yoki tizimga kirilmagan. flow.google.com\'ga kirib, qayta urinib ko\'ring.' });
+  const tab = await ensureSingleFlowTab();
+  if (!tab) {
+    emit({
+      type: 'ERROR',
+      error: "Flow tabi ochilmadi yoki tizimga kirilmagan. flow.google.com'ga kirib, qayta urinib ko'ring.",
+    });
     jobs.delete(jobId);
     return;
   }
 
+  // Snapshot baseline URLs before sending master prompt
+  const snapRes = await chrome.tabs.sendMessage(tab.id, { type: 'FLOW_SNAPSHOT_URLS' }).catch(() => null);
+  const baselineSet = new Set(snapRes?.urls || []);
+  const capturedSet = new Set();
+  let capturedCount = 0;
+
+  // Send 1 combined Master Prompt with all items + "20 tasini birdaniga generatsiya qil va davom et"
+  const masterPrompt = buildMasterBatchPrompt(items);
+  const sendRes = await chrome.tabs
+    .sendMessage(tab.id, { type: 'FLOW_SEND_TEXT', text: masterPrompt })
+    .catch((err) => ({ ok: false, error: err?.message }));
+
+  if (!sendRes?.ok) {
+    emit({
+      type: 'ERROR',
+      error: sendRes?.error || 'Master promptni yuborib bo\'lmadi',
+    });
+    jobs.delete(jobId);
+    return;
+  }
+
+  let batchesSent = 1;
+  let lastSentAt = Date.now();
+  const maxBatches = Math.ceil(total / 4) + 3;
+
   emit({
-    type: 'PROGRESS', done, total, batchSize,
-    message: `${tabs.length} ta Flow oynasi tayyor — generatsiya boshlanmoqda`,
+    type: 'PROGRESS',
+    done: 0,
+    total,
+    batchSize: 20,
+    message: `Barcha ${total} ta prompt bitta ro'yxatda yuborildi (20 talik batch)...`,
   });
 
-  while (queue.length > 0 && !state.cancelled) {
-    const round = queue.splice(0, batchSize);
-    let roundLimited = false;
-
-    const pool = round.slice();
-
-    const worker = async (tab) => {
-      while (pool.length > 0 && !state.cancelled && !roundLimited) {
-        const item = pool.shift();
-        if (!item) break;
-
-        const res = await generateOnTab(tab.id, item, cfg.itemTimeoutMs);
-
-        if (res.rateLimited) {
-          roundLimited = true;
-          queue.unshift(item, ...pool.splice(0));
-          return;
-        }
-
-        if (res.ok) {
-          emit({
-            type: 'ITEM', id: item.id,
-            mimeType: res.mimeType, base64: res.base64,
-            isVideo: Boolean(res.isVideo),
-          });
-        } else {
-          emit({ type: 'ITEM_ERROR', id: item.id, error: res.error || 'Noma\'lum xato' });
-          if (res.fatal) {
-            roundLimited = true;
-            queue.unshift(...pool.splice(0));
-            return;
-          }
-        }
-
-        done++;
-        emit({
-          type: 'PROGRESS', done, total, batchSize,
-          message: `${done}/${total} kadr tayyor (batch: ${batchSize})`,
-        });
-
-        if (pool.length > 0) await sleep(cfg.betweenItemsMs);
-      }
-    };
-
-    await Promise.all(tabs.map(worker));
-
+  while (capturedCount < total && !state.cancelled) {
+    await sleep(2200);
     if (state.cancelled) break;
 
-    if (roundLimited) {
-      if (!limitHitOnce) {
-        limitHitOnce = true;
-        batchSize = cfg.fallbackBatchSize;
+    const status = await chrome.tabs.sendMessage(tab.id, { type: 'FLOW_SNAPSHOT_URLS' }).catch(() => null);
+    if (!status?.ok) continue;
+
+    // Stream any newly generated images
+    for (const src of status.urls || []) {
+      if (baselineSet.has(src) || capturedSet.has(src)) continue;
+      capturedSet.add(src);
+      const targetItem = items[Math.min(capturedCount, total - 1)];
+      capturedCount++;
+
+      const imgRes = await chrome.tabs
+        .sendMessage(tab.id, { type: 'FLOW_FETCH_IMAGE', src })
+        .catch(() => null);
+
+      if (imgRes?.ok && imgRes.base64) {
         emit({
-          type: 'PROGRESS', done, total, batchSize,
-          message: `Limit tugadi — ${batchSize} talik batchga o'tildi`,
-        });
-      } else {
-        batchSize = Math.max(cfg.minBatchSize, Math.floor(batchSize / 2));
-        emit({
-          type: 'PROGRESS', done, total, batchSize,
-          message: `Yana limit — ${batchSize} talik batchga tushdi`,
+          type: 'ITEM',
+          id: targetItem.id,
+          mimeType: imgRes.mimeType || 'image/png',
+          base64: imgRes.base64,
+          isVideo: false,
         });
       }
-      await sleep(cfg.afterLimitWaitMs);
+
+      emit({
+        type: 'PROGRESS',
+        done: Math.min(capturedCount, total),
+        total,
+        batchSize: batchesSent === 1 ? 20 : 8,
+        message: `${Math.min(capturedCount, total)}/${total} rasm tayyor`,
+      });
+    }
+
+    if (capturedCount >= total) break;
+
+    const msSinceLastSend = Date.now() - lastSentAt;
+    if (status.generating || msSinceLastSend < 12000) {
+      continue;
+    }
+
+    // Wait 3s and verify Flow really paused (e.g. after 20-limit asking to continue with 8)
+    await sleep(3000);
+    const recheck = await chrome.tabs.sendMessage(tab.id, { type: 'FLOW_SNAPSHOT_URLS' }).catch(() => null);
+    if (!recheck?.ok || recheck.generating) continue;
+
+    if (batchesSent >= maxBatches) break;
+
+    const nextPrompt = buildNextContinuationPrompt(items, capturedCount);
+    const nextRes = await chrome.tabs
+      .sendMessage(tab.id, { type: 'FLOW_SEND_TEXT', text: nextPrompt })
+      .catch(() => null);
+
+    if (nextRes?.ok) {
+      batchesSent++;
+      lastSentAt = Date.now();
+      emit({
+        type: 'PROGRESS',
+        done: capturedCount,
+        total,
+        batchSize: 8,
+        message: `20 talik limitdan so'ng "Next" (keyingi 8 ta) yuborildi (${capturedCount}/${total})...`,
+      });
     }
   }
 
   jobs.delete(jobId);
-
-  if (state.cancelled) {
-    emit({ type: 'DONE', stats: { done, total, cancelled: true } });
-  } else {
-    emit({ type: 'DONE', stats: { done, total, cancelled: false } });
-  }
+  emit({
+    type: 'DONE',
+    stats: { done: capturedCount, total, cancelled: state.cancelled },
+  });
 }
 
-// ── NurAuto sahifasi bilan aloqa (bridge orqali, long-lived port) ──
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== 'nurauto') return;
 
@@ -259,14 +270,14 @@ chrome.runtime.onConnect.addListener((port) => {
     if (msg?.type === 'START') {
       const { jobId, items } = msg;
       if (!Array.isArray(items) || items.length === 0) {
-        port.postMessage({ type: 'ERROR', jobId, error: 'Promptlar bo\'sh' });
+        port.postMessage({ type: 'ERROR', jobId, error: "Promptlar bo'sh" });
         return;
       }
 
       const emit = (payload) => {
         try {
           port.postMessage({ ...payload, jobId });
-        } catch { /* port yopilgan */ }
+        } catch {}
       };
 
       try {
@@ -276,28 +287,27 @@ chrome.runtime.onConnect.addListener((port) => {
       }
     }
   });
-
-  port.onDisconnect.addListener(() => {
-    for (const state of jobs.values()) state.cancelled = true;
-  });
 });
 
-// Popup uchun
 chrome.runtime.onMessage.addListener((msg, _sender, respond) => {
-  if (msg?.type === 'GET_STATUS') {
-    findFlowTabs().then(async (tabs) => {
+  if (msg?.type === 'POPUP_STATUS') {
+    (async () => {
+      const tabs = await findFlowTabs();
+      const settings = await chrome.storage.local.get('settings');
       respond({
         flowTabs: tabs.length,
         activeJobs: jobs.size,
-        settings: await getSettings(),
+        settings: settings.settings || {},
+        version: chrome.runtime.getManifest().version,
       });
-    });
+    })();
     return true;
   }
 
-  if (msg?.type === 'SAVE_SETTINGS') {
-    chrome.storage.local.set({ settings: msg.settings }).then(() => respond({ ok: true }));
-    return true;
+  if (msg?.type === 'OPEN_FLOW') {
+    chrome.tabs.create({ url: FLOW_URL, active: true });
+    respond({ ok: true });
+    return false;
   }
 
   return false;

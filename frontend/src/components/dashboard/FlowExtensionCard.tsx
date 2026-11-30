@@ -37,7 +37,7 @@ export default function FlowExtensionCard({ status, version, onRecheck, accent }
         <div className="flex items-center gap-2.5">
           <Check size={15} className="shrink-0 text-green-400" />
           <p className="text-[13px] font-medium text-green-300">
-            Flow Bridge ulandi (+ Новый проект avtomatik bosiladi)
+            Flow Bridge ulandi (20→8 talik batch + avto &quot;Next&quot;)
           </p>
           {version && (
             <span className="badge badge-neutral ml-auto shrink-0 text-[10px]">v{version}</span>
@@ -58,7 +58,7 @@ export default function FlowExtensionCard({ status, version, onRecheck, accent }
         <div className="flex items-center gap-2.5 min-w-0">
           <Sparkles size={15} style={{ color: accent }} className="shrink-0" />
           <p className="text-[13px] font-medium text-white">
-            Flow Bridge kengaytmasi sozlamalari (v1.2.0)
+            Flow Bridge kengaytmasi sozlamalari (v1.3.0 — 20→8 batch + avto &quot;Next&quot;)
           </p>
         </div>
 
@@ -82,7 +82,7 @@ export default function FlowExtensionCard({ status, version, onRecheck, accent }
               href="/extension/nurauto-flow.user.js"
               className="btn btn-secondary btn-sm justify-center"
             >
-              <Download size={13} /> Tampermonkey skriptni yangilash (v1.2.0)
+              <Download size={13} /> Tampermonkey skriptni yangilash (v1.3.0)
             </a>
             <a
               href="/extension/nurauto-flow-extension.zip"
