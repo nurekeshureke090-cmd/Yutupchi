@@ -164,19 +164,108 @@ export default function ImageStudioPage() {
     return { research, analysis };
   }, [pipelineResearch, pipelineAnalysis, selectedIdea]);
 
-  // ── Flow (kengaytma) orqali generatsiya ──
+  // ── Kengaytmasiz to'g'ridan-to'g'ri 16:9 AI kadrlar yaratish (/api/image-gen) ──
+  const handleDirectAiGenerate = useCallback(async () => {
+    if (!script) { setError(t.noScript); return; }
+
+    setGenerating(true);
+    setError('');
+    const totalParts = script.structure.length;
+    const shotsCount = shotsPerPart > 0 ? Math.min(shotsPerPart, 3) : 2;
+    const totalShots = totalParts * shotsCount;
+
+    setFlowProgress({
+      phase: 'generating',
+      current: 0,
+      total: totalShots,
+      batchSize: shotsCount,
+      message: `16:9 kadrlar yaratilmoqda (0/${totalShots})...`,
+    });
+    toast.loading(`16:9 kadrlar yaratilmoqda (0/${totalShots})...`, { id: 'image-gen' });
+
+    try {
+      const imageParts: ImagePart[] = [];
+      let doneShots = 0;
+
+      for (const part of script.structure) {
+        const basePrompt = buildPrompt(part.visual || part.content.slice(0, 120));
+        const partShots: string[] = [];
+        const partPrompts: string[] = [];
+
+        for (let s = 0; s < shotsCount; s++) {
+          const angleHint =
+            s === 0
+              ? 'wide establishing cinematic shot'
+              : s === 1
+                ? 'dramatic close-up detail shot, shallow depth of field'
+                : 'low angle suspenseful perspective';
+          const shotPrompt = `${basePrompt}, ${angleHint}`;
+          partPrompts.push(shotPrompt);
+
+          const res = await fetch('/api/image-gen', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              prompt: shotPrompt,
+              seed: part.part * 1000 + s * 137 + Date.now() % 1000,
+            }),
+          });
+          const json = await res.json().catch(() => null);
+          if (res.ok && json?.success && json?.data?.imageUrl) {
+            partShots.push(json.data.imageUrl);
+          }
+
+          doneShots += 1;
+          setFlowProgress({
+            phase: 'generating',
+            current: doneShots,
+            total: totalShots,
+            batchSize: shotsCount,
+            message: `Kadr yaratildi (${doneShots}/${totalShots})`,
+          });
+          toast.loading(`Kadr yaratilmoqda (${doneShots}/${totalShots})...`, { id: 'image-gen' });
+        }
+
+        if (partShots.length > 0) {
+          imageParts.push({
+            ...part,
+            imagePrompt: partPrompts[0] ?? basePrompt,
+            imageUrl: partShots[0],
+            shots: partShots,
+            shotPrompts: partPrompts,
+          });
+        }
+      }
+
+      if (imageParts.length === 0) {
+        throw new Error('Kadrlar yaratilmadi, qayta urinib ko\'ring');
+      }
+
+      const finalCount = imageParts.reduce((sum, p) => sum + (p.shots?.length ?? 0), 0);
+      setImage({ images: imageParts, totalImages: finalCount });
+      setActiveShot({});
+      toast.success(`${imageParts.length} ${t.partsCount} · ${finalCount} ${t.shotsCount}`, { id: 'image-gen' });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : uz.errors.imageFailed;
+      setError(message);
+      toast.error(message, { id: 'image-gen' });
+    } finally {
+      setGenerating(false);
+      setFlowProgress(null);
+    }
+  }, [script, shotsPerPart, setImage]);
+
+  // ── Flow (kengaytma) yoki Avtomatik AI orqali generatsiya ──
   const handleFlowGenerate = useCallback(async () => {
     if (!script) { setError(t.noScript); return; }
 
-    if (extStatus !== 'ready') {
-      const alive = await pingExtension();
-      if (!alive) {
-        setExtStatus('missing');
-        setError('Flow Bridge kengaytmasi topilmadi — avval uni o\'rnating.');
-        return;
-      }
-      setExtStatus('ready');
+    const alive = await pingExtension(1200);
+    if (!alive) {
+      setExtStatus('missing');
+      await handleDirectAiGenerate();
+      return;
     }
+    setExtStatus('ready');
 
     setGenerating(true);
     setError('');
@@ -326,40 +415,12 @@ export default function ImageStudioPage() {
       setGenerating(false);
       setFlowProgress(null);
     }
-  }, [script, extStatus, ensureContext, setImage, shotsPerPart, enableVeo]);
+  }, [script, ensureContext, setImage, shotsPerPart, enableVeo, handleDirectAiGenerate]);
 
-  // ── Server Gemini (zaxira usul) ──
+  // ── Server AI (to'g'ridan-to'g'ri 16:9 kadrlar) ──
   const handleServerGenerate = useCallback(async () => {
-    if (!script) { setError(t.noScript); return; }
-
-    setGenerating(true);
-    setError('');
-
-    try {
-      const { research, analysis } = await ensureContext();
-
-      const { id } = await jobsApi.start('image', {
-        script, research, analysis,
-        shotsPerPart: shotsPerPart > 0 ? shotsPerPart : undefined,
-      });
-      const result = await waitForJob<ImageGenerationResponse>(id, {
-        onJob: (job) => {
-          if (job.total > 0) {
-            toast.loading(`${job.message ?? t.generating} (${job.progress}/${job.total})`, { id: 'image-gen' });
-          }
-        },
-      });
-      setImage(result);
-      setActiveShot({});
-      toast.success(`${result.images.length} ${t.partsCount} · ${result.totalImages} ${t.shotsCount}`, { id: 'image-gen' });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : uz.errors.imageFailed;
-      setError(message);
-      toast.error(message, { id: 'image-gen' });
-    } finally {
-      setGenerating(false);
-    }
-  }, [script, ensureContext, setImage, shotsPerPart]);
+    await handleDirectAiGenerate();
+  }, [handleDirectAiGenerate]);
 
   const handleGenerate = useCallback(() => {
     if (genMode === 'flow') handleFlowGenerate();
@@ -969,7 +1030,7 @@ export default function ImageStudioPage() {
 
           <motion.button
             onClick={handleGenerate}
-            disabled={genMode === 'flow' && extStatus !== 'ready'}
+            disabled={generating}
             whileHover={{ scale: 1.01 }}
             whileTap={{ scale: 0.98 }}
             className="btn btn-primary min-h-[48px] w-full disabled:cursor-not-allowed disabled:opacity-40 sm:w-auto"
