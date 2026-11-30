@@ -73,6 +73,7 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
         { href: '/dashboard/scenes', label: t.scenePlan, icon: Layers },
         { href: '/dashboard/script', label: 'Ssenariy', icon: FileText, checkKey: 'script' },
         { href: '/dashboard/image', label: 'Vizual studiya', icon: Camera, checkKey: 'image' },
+        { href: '/dashboard/voices', label: 'Ovoz yaratish', icon: AudioLines },
         { href: '/dashboard/audio', label: 'Ovoz studiyasi', icon: AudioLines, checkKey: 'voiceover' },
         { href: '/dashboard/thumbnail', label: 'Miniatyura', icon: ImageIcon, checkKey: 'thumbnail' },
       ],
