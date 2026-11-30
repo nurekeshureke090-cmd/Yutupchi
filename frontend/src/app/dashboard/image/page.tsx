@@ -134,6 +134,29 @@ export default function ImageStudioPage() {
     }
   }, [script, shotsPerPart, useCustomScenes]);
 
+  // Sahna rejasidan "Flow'ga o'tish" bosilganda kadrlarni avtomatik yuklash
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('flow') !== '1') return;
+    let frames = '';
+    let count = '';
+    let style = '';
+    try {
+      frames = sessionStorage.getItem('nurauto_flow_frames') ?? '';
+      count = sessionStorage.getItem('nurauto_flow_frame_count') ?? '';
+      style = sessionStorage.getItem('nurauto_flow_style') ?? '';
+    } catch {}
+    if (!frames) return;
+    setScenesText(frames);
+    setUseCustomScenes(true);
+    if (style) setTemplateStyle(style);
+    setShowFullPreview(true);
+    window.history.replaceState({}, '', '/dashboard/image');
+    toast.success(`Sahna rejasidan ${count || 'kadrlar'} rasm yuklandi — "Barchasini yaratish" bosing`, { duration: 6000 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const parsedScenes = useMemo(() => parseScenesFromTemplateText(scenesText), [scenesText]);
 
   const assembledMasterPrompt = useMemo(

@@ -53,14 +53,17 @@ const STYLES = [
 ];
 
 /** Video davomiyligi variantlari (textLength = kerakli belgi, ~100 belgi/daqiqa) */
+/** 14 belgi/sekund ≈ 840 belgi/daqiqa (o'zbekcha ovoz uchun o'rtacha) */
+const CHARS_PER_MINUTE = 840;
+
 const DURATIONS = [
-  { id: '1', label: '1 daqiqa', note: 'Shorts', minutes: 1, characters: 150 },
-  { id: '3', label: '3 daqiqa', note: 'qisqa', minutes: 3, characters: 450 },
-  { id: '5', label: '5 daqiqa', note: "o'rtacha", minutes: 5, characters: 750 },
-  { id: '10', label: '10 daqiqa', note: 'klassik', minutes: 10, characters: 1500 },
-  { id: '20', label: '20 daqiqa', note: 'chuqur', minutes: 20, characters: 3000 },
-  { id: '30', label: '30 daqiqa', note: 'hujjatli', minutes: 30, characters: 4500 },
-  { id: '60', label: '1 soat', note: "to'liq film", minutes: 60, characters: 9000 },
+  { id: '1', label: '1 daqiqa', note: 'Shorts', minutes: 1, characters: 1 * CHARS_PER_MINUTE },
+  { id: '3', label: '3 daqiqa', note: 'qisqa', minutes: 3, characters: 3 * CHARS_PER_MINUTE },
+  { id: '5', label: '5 daqiqa', note: "o'rtacha", minutes: 5, characters: 5 * CHARS_PER_MINUTE },
+  { id: '10', label: '10 daqiqa', note: 'klassik', minutes: 10, characters: 10 * CHARS_PER_MINUTE },
+  { id: '20', label: '20 daqiqa', note: 'chuqur', minutes: 20, characters: 20 * CHARS_PER_MINUTE },
+  { id: '30', label: '30 daqiqa', note: 'hujjatli', minutes: 30, characters: 30 * CHARS_PER_MINUTE },
+  { id: '60', label: '1 soat', note: "to'liq film", minutes: 60, characters: 60 * CHARS_PER_MINUTE },
 ];
 
 const SOURCE_LABEL: Record<string, string> = {
@@ -107,7 +110,7 @@ export default function NewProjectWizard({ open, onClose, onCreated }: Props) {
   const [charName, setCharName] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const DURATION_FALLBACK = { id: '10', label: '10 daqiqa', note: 'klassik', minutes: 10, characters: 1500 };
+  const DURATION_FALLBACK = { id: '10', label: '10 daqiqa', note: 'klassik', minutes: 10, characters: 10 * 840 };
   const selectedDuration = DURATIONS.find((d) => d.id === duration) ?? DURATION_FALLBACK;
 
   /* ───────── Kanal tahlili ───────── */
@@ -568,7 +571,7 @@ export default function NewProjectWizard({ open, onClose, onCreated }: Props) {
                   />
                   <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--text-tertiary)]">
                     <span>{scriptText.length} belgi</span>
-                    <span>≈ {Math.max(1, Math.round(scriptText.length / 150))} daqiqa ovoz</span>
+                    <span>≈ {Math.max(1, Math.round(scriptText.length / 840))} daqiqa ovoz</span>
                     {textSource !== 'manual' && (
                       <span className="rounded-full bg-[#facc15]/15 px-2 py-0.5 font-bold text-[#facc15]">
                         {SOURCE_LABEL[textSource]}
@@ -726,8 +729,8 @@ function recMatch(text: string, d: { minutes: number }): boolean {
 }
 
 /**
- * Demo ssenariy generatori — tahlil natijasi, janr va davomiylikka mos matn.
- * (Backend LLM kaliti bo'lmaganda ham to'liq oqim ishlashi uchun.)
+ * Demo ssenariy generatori — tahlil natijasi, janr va davomiylikka mos toza matn.
+ * Ovoz matni uchun yoziladi: qavs/teglar yo'q, faqat o'qiladigan hikoya.
  */
 function buildScript(
   topic: string,
@@ -737,37 +740,62 @@ function buildScript(
   analysis: ChannelAnalysisResult | null,
   targetChars: number,
 ): string {
-  const acts = Math.max(3, Math.min(8, Math.round(minutes / 2)));
-  const hook = analysis?.workingPatterns[0]
-    ? `[HOOK] ${topic} — bu hikoya sizni birinchi 15 sekundda ushlab turadi. ${analysis.workingPatterns[0].toLowerCase()} bilan boshlaymiz.`
-    : `[HOOK] ${topic} haqida hamma gapiryapti, lekin hech kim bu tafsilotni aytmaydi.`;
+  const place = pick(topic, ['Markaziy Osiyo', 'Ipak yo\'li bo\'yidagi shahar', 'cho\'l yoqasidagi qishloq', 'qadimiy qal\'a']);
+  const time = pick(topic, ['o\'tgan asrning boshlarida', 'yetti yuz yil avval', 'urush yillarida', 'mustaqillik arafasida']);
+  const hero = pick(topic, ['savdogar', 'yosh mirzo', 'kampir', 'chegara qo\'riqchisi', 'mahalliy ustoz']);
 
-  const blocks: string[] = [hook];
-  const beats = [
-    'VOQEA JOYI — bu yerda hammasi boshlangan. Kamerada keng plan: joyning umumiy ko\'rinishi, keyin asta yaqinlashamiz.',
-    'ASOSIY SHAXS — qahramonning hayoti, motivatsiyasi va birinchi qadami. Yaqin plan, yuz ifodasi muhim.',
-    'BURILISH NUQTASI — voqea kutilmaganda o\'zgaradi. Tez kesimlar, kuchli musiqa.',
-    'TO\'QNASHUV — ikki tomon qarama-qarshi. Parallel montaj: ikki joy, ikki harakat.',
-    'SIR OCHILADI — eng muhim fakt. Sekin kamera, sokin musiqa, kadrda faqat hujjat yoki detal.',
-    'NATIJA — hikoya yakunlanadi. Keng plan, ochiq savol qoldiramiz.',
-    'XULOSA — tomoshabinga murojaat: "Siz nima deb o\'ylaysiz?"',
-    'KEYINGI QISM — kanalga obuna va keyingi video uchun ishora.',
+  const opening = `${topic}. Bu voqea ${time} ${place}da sodir bo\'lgan va uzoq vaqt hech kimga aytilmagan. Bugun biz shu hikoyani boshidan oxirigacha ko\'rib chiqamiz. ${
+    analysis?.summary ? analysis.summary.split('.')[0] + '.' : 'Sababi oddiy: tafsilotlar juda ko\'p va ular bir-biriga zid.'
+  }`;
+
+  const actTitles = [
+    { t: 'Boshlanish', b: `Hammasi ${hero}ning oddiy bir kuni bilan boshlandi. Ertalab u ${place} bozoriga yo\'l oldi va yo\'lda g\'alati bir narsaga ko\'zi tushdi.` },
+    { t: 'Birinchi belgi', b: `Keyingi kunlarda voqealar tezlasha bordi. Odamlar ${topic} haqida gapira boshladi, lekin hech kim aniq bir gapni aytmasdi.` },
+    { t: 'Qarama-qarshilik', b: `Ikki tomon — hokimiyat va oddiy xalq — bir xil voqeani butunlay boshqacha tushuntirdi. Shu sababli hujjatlar yopildi va guvohlar jim bo\'ldi.` },
+    { t: 'Burilish nuqtasi', b: `Yillar o\'tib, arxivdan bitta varaq topildi. Unda ${topic} bo\'yicha eng muhim sana va ism yozilgan edi. Bu hujjat butun hikoyani o\'zgartirdi.` },
+    { t: 'Ochilish', b: `Endi biz bilamiz: ${place}dagi bu voqea tasodif emas edi. U ${time} boshlangan katta jarayonning bir qismi. Tafsilotlar esa hali ham to\'liq o\'rganilmagan.` },
+    { t: 'Oqibat', b: `Voqea yakunlandi, lekin savollar qoldi. Bugun ${place}da o\'sha davrni eslatadigan bir necha belgi saqlanib qolgan — eski devor, quduq va bir necha ism.` },
   ];
-  for (let i = 0; i < acts; i++) {
-    const beat = beats[i % beats.length];
-    blocks.push(`[AKT ${i + 1}] ${beat}\n${topic} bo'yicha ${genre.toLowerCase()} uslubida: tafsilot, sana, ism va joy bilan aniqlashtiramiz.`);
-  }
-  blocks.push(
-    `[CTA] Agar bu hikoya foydali bo'lsa — obuna bo'ling va izohda fikringizni yozing.${
-      analysis?.nextActions[0] ? ` ${analysis.nextActions[0]}.` : ''
-    }`,
-  );
 
-  // Belgilar sonini targetga yaqinlashtiramiz
-  let text = blocks.join('\n\n');
-  const filler = '\n\n[QO\'SHIMCHA] Kadrda: arxiv surati, xarita va asl hujjat detali — bu ishonchni oshiradi.';
-  while (text.length < targetChars * 0.8) {
-    text += filler;
+  const paragraphs: string[] = [opening];
+  const blocks = Math.max(3, Math.min(12, Math.round(minutes / 1.5)));
+  for (let i = 0; i < blocks; i++) {
+    const a = actTitles[i % actTitles.length]!;
+    paragraphs.push(`${a.t}. ${a.b} ${detail(i, topic, genre, place, hero)}`);
   }
-  return `${mode === 'analyze' ? '// Kanal tahlili asosida yozildi\n\n' : '// AI ssenariysi\n\n'}${text}`;
+
+  const closing = `Agar bu hikoya sizga qiziqarli bo\'lgan bo\'lsa, izohda fikringizni yozing va kanalga obuna bo\'ling. Keyingi videoda shu davrning yana bir yopiq sahifasini ochamiz.`;
+  paragraphs.push(closing);
+
+  // Belgilar sonini davomiylikka moslash — mazmunli qo'shimcha paragraflar bilan
+  let text = paragraphs.join('\n\n');
+  let extra = 0;
+  while (text.length < targetChars * 0.9 && extra < 60) {
+    const a = actTitles[extra % actTitles.length]!;
+    text += `\n\n${detail(extra + 7, topic, genre, place, hero)}`;
+    extra++;
+  }
+  return `${mode === 'analyze' ? '// Kanal tahlili asosida yozildi' : '// AI ssenariysi'}\n\n${text}`;
+}
+
+function pick(seed: string, options: string[]): string {
+  const h = seed.split('').reduce((a, c) => a + c.charCodeAt(0), 0);
+  return options[h % options.length] ?? options[0]!;
+}
+
+/** Mazmunli, takrorlanmaydigan tafsilot jumlalari */
+function detail(i: number, topic: string, genre: string, place: string, hero: string): string {
+  const pool = [
+    `Kadrda ${place}ning umumiy ko\'rinishi, keyin asta yaqinlashib ${hero}ning yuziga o\'tamiz.`,
+    `Arxiv hujjatlari bo\'yicha sana va joy aniq: ${place}, ${1900 + (i % 90)}-yil.`,
+    `Guvohlarning aytishicha, o\'sha kuni ob-havo ham g\'alati bo\'lgan — chang bo\'roni butun yo\'lni to\'sgan.`,
+    `${topic} bo\'yicha eng ko\'p uchraydigan savol: nima uchun bu voqea yashirilgan?`,
+    `${genre} uslubida aytganda, bu hikoyada hujjat, guvoh va bir dona dalil yetarli.`,
+    `Keyingi qadam: xaritani ochib, ${place}dan qo\'shni hududgacha bo\'lgan masofani ko\'ramiz.`,
+    `Tadqiqotchilar ${1900 + (i % 90)}-yilda yozilgan hisobotda bir necha nomni o\'chirib tashlaganini payqashgan.`,
+    `Tomoshabin uchun eng muhim jihat — voqea bugungi kunga qanday ta\'sir qilgani.`,
+    `Mahalliy aholi orasida ${hero} haqidagi rivoyat hanuzgacha og\'izdan og\'izga o\'tadi.`,
+    `Bu qismda musiqa sekinlashadi va diqqat faqat bitta detalga qaratiladi.`,
+  ];
+  return pool[i % pool.length]!;
 }

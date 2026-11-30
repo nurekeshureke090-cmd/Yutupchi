@@ -20,7 +20,7 @@ import StepHeader from '@/components/dashboard/StepHeader';
 import { ACCENTS } from '@/components/dashboard/accents';
 import { useSettings } from '@/context/SettingsContext';
 import { getUI } from '@/lib/i18n';
-import { loadProjects, loadScenes, type Project, type Scene } from '@/lib/projects';
+import { loadProjects, loadScenes, totalDuration, totalFrames, FRAME_SECONDS, type Project, type Scene } from '@/lib/projects';
 
 const YELLOW = ACCENTS.violet;
 
@@ -56,9 +56,22 @@ export default function MontagePage() {
     if (p) setScenes(loadScenes(p.id));
   }, []);
 
-  /** Har sahna ~9 sekund deb hisoblanadi */
-  const sceneDur = 9;
-  const total = Math.max(scenes.length * sceneDur, 0);
+  /** Har 6 sekundda bitta kadr — sahna davomiyligi shu qoidadan */
+  const total = useMemo(() => totalDuration(scenes), [scenes]);
+  const framesTotal = useMemo(() => totalFrames(scenes), [scenes]);
+
+  /** Vaqt → sahna indeksi (sahnalar davomiyligi turlicha) */
+  const sceneRanges = useMemo(() => {
+    let acc = 0;
+    return scenes.map((sc) => {
+      const dur = sc.durationSec || FRAME_SECONDS;
+      const range = { start: acc, end: acc + dur };
+      acc += dur;
+      return range;
+    });
+  }, [scenes]);
+
+  const sceneDur = FRAME_SECONDS;
 
   // Playhead
   useEffect(() => {
@@ -81,7 +94,11 @@ export default function MontagePage() {
     return [Math.round(total * 0.42), Math.round(total * 0.68)];
   }, [total]);
 
-  const activeSceneIndex = total > 0 ? Math.min(Math.floor(time / sceneDur), Math.max(scenes.length - 1, 0)) : 0;
+  const activeSceneIndex = useMemo(() => {
+    if (total <= 0) return 0;
+    const idx = sceneRanges.findIndex((r) => time >= r.start && time < r.end);
+    return idx >= 0 ? idx : Math.max(scenes.length - 1, 0);
+  }, [time, sceneRanges, total, scenes.length]);
   const activeScene = scenes[activeSceneIndex] ?? null;
 
   const buildVideo = useCallback(async () => {
@@ -258,7 +275,8 @@ export default function MontagePage() {
                     className={`timeline-block flex-1 cursor-pointer ${
                       s.num === activeSceneIndex + 1 ? '!border-[#facc15] !text-[#facc15]' : ''
                     }`}
-                    onClick={() => setTime((s.num - 1) * sceneDur)}
+                    onClick={() => setTime(sceneRanges[s.num - 1]?.start ?? 0)}
+                    title={`Sahna ${s.num} · ${s.frames?.length ?? 1} kadr`}
                   >
                     {s.num}
                   </div>
@@ -370,7 +388,7 @@ export default function MontagePage() {
             {scenes.map((s) => (
               <p key={s.id}>
                 <span className="text-[#facc15]">
-                  {fmt((s.num - 1) * sceneDur)} → {fmt(s.num * sceneDur)}
+                  {fmt(sceneRanges[s.num - 1]?.start ?? 0)} → {fmt(sceneRanges[s.num - 1]?.end ?? 0)}
                 </span>{' '}
                 {s.voiceText.slice(0, 90)}
               </p>
@@ -386,6 +404,9 @@ export default function MontagePage() {
               <p className="text-[11px] font-extrabold uppercase tracking-widest text-[var(--text-tertiary)]">{t.totalDuration}</p>
               <p className="font-mono text-[26px] font-extrabold text-white inline-flex items-center gap-2">
                 <Clock className="h-5 w-5 text-[#facc15]" /> {fmt(total)}
+              </p>
+              <p className="mt-0.5 text-[11px] text-[var(--text-tertiary)]">
+                {framesTotal} kadr · har {FRAME_SECONDS} sekundda almashadi
               </p>
             </div>
             <button

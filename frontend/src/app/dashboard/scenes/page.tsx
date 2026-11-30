@@ -4,6 +4,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 import {
+  ExternalLink,
+  Images,
+  Copy,
   Clapperboard,
   Image as ImageIcon,
   Plus,
@@ -26,12 +29,26 @@ import {
   saveProjects,
   saveScenes,
   sceneStats,
+  FRAME_SECONDS,
+  framesForSeconds,
+  estimateSeconds,
+  buildFramePromptList,
+  totalFrames,
+  totalDuration,
+  numberAllFrames,
   type Project,
   type Scene,
 } from '@/lib/projects';
 
 const YELLOW = ACCENTS.violet;
 const ACTS = ['Hook', 'Akt 1', 'Akt 2', 'Akt 3'];
+
+/** Har 6 sekundlik kadr uchun rakurslar */
+const SHOT_ANGLES_UI = [
+  'wide establishing shot, scene-setting view',
+  'medium shot, main subject in action',
+  'close-up, emotion and detail focus',
+];
 
 export default function ScenesPage() {
   const { language } = useSettings();
@@ -47,6 +64,8 @@ export default function ScenesPage() {
   const project = useMemo(() => projects.find((p) => p.id === projectId) ?? null, [projects, projectId]);
   const active = useMemo(() => scenes.find((s) => s.id === activeId) ?? scenes[0] ?? null, [scenes, activeId]);
   const stats = sceneStats(scenes);
+  const framesTotal = useMemo(() => totalFrames(scenes), [scenes]);
+  const durationTotal = useMemo(() => totalDuration(scenes), [scenes]);
 
   // ── Boshlang'ich yuklash ──
   useEffect(() => {
@@ -136,48 +155,12 @@ export default function ScenesPage() {
       status: 'pending',
       resultUrl: null,
       resultKind: null,
+      durationSec: FRAME_SECONDS,
+      frameCount: 1,
+      frames: [{ num: 0, prompt: 'yangi kadr: wide establishing shot' }],
     };
     persist([...scenes, scene]);
     setActiveId(scene.id);
-  };
-
-  /** Bitta sahna vizualini yaratish (Flow modulidagi ulanish ishlatiladi) */
-  const generateOne = async (scene: Scene): Promise<'ok' | 'fail'> => {
-    updateScene(scene.id, { status: 'generating' });
-    await new Promise((r) => setTimeout(r, 900 + Math.random() * 900));
-    // Demo natija: video/rasm ketma-ketligi sahna mazmuniga qarab
-    const kind: 'video' | 'photo' = scene.visualType === 'ai-video' ? 'video' : 'photo';
-    const ok = Math.random() > 0.1;
-    if (!ok) {
-      updateScene(scene.id, { status: 'failed' });
-      return 'fail';
-    }
-    updateScene(scene.id, { status: 'done', resultKind: kind, resultUrl: `demo://${kind}/${scene.num}` });
-    return 'ok';
-  };
-
-  /** "Barchasini yaratish" — navbat bilan */
-  const generateAll = async (onlyFailed = false) => {
-    if (!planConfirmed) {
-      toast.error('Avval rejani tasdiqlang');
-      return;
-    }
-    const targets = scenes.filter((s) =>
-      onlyFailed ? s.status === 'failed' : s.status !== 'done' && s.status !== 'generating'
-    );
-    if (targets.length === 0) {
-      toast(onlyFailed ? 'Xatolik yo\'q — hammasi tayyor' : 'Barcha sahnalar tayyor');
-      return;
-    }
-    setRunning(true);
-    let fails = 0;
-    for (const target of targets) {
-      const res = await generateOne(target);
-      if (res === 'fail') fails += 1;
-    }
-    setRunning(false);
-    if (fails > 0) toast.error(`${targets.length - fails}/${targets.length} tayyor. ${fails} ta xato — "Xatolarni qayta ishlash"`);
-    else toast.success(`${targets.length} ta vizual tayyor`);
   };
 
   const grouped = useMemo(() => {
@@ -192,6 +175,29 @@ export default function ScenesPage() {
   };
 
   const styleTag = project?.styles?.filter(Boolean).join(', ') ?? '';
+
+  /** Flow uchun kadrlar ro'yxatini sessionStorage'ga yozib, vizual studiyaga o'tish */
+  const openFlow = () => {
+    const numbered = numberAllFrames(scenes);
+    persist(numbered);
+    try {
+      sessionStorage.setItem('nurauto_flow_frames', buildFramePromptList(numbered));
+      sessionStorage.setItem('nurauto_flow_frame_count', String(totalFrames(numbered)));
+      sessionStorage.setItem('nurauto_flow_style', styleTag);
+    } catch {}
+    toast.success(`${totalFrames(numbered)} rasm Flow'ga tayyorlandi`);
+    window.location.href = '/dashboard/image?flow=1';
+  };
+
+  const copyAllFrames = async () => {
+    const text = buildFramePromptList(numberAllFrames(scenes));
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success(`${framesTotal} kadr shabloni nusxalandi`);
+    } catch {
+      toast.error('Nusxalash imkoni yo\'q');
+    }
+  };
 
   return (
     <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-6">
@@ -257,6 +263,13 @@ export default function ScenesPage() {
                 <span className="font-semibold text-emerald-400">
                   {stats.done}/{stats.total} sahna tayyor
                 </span>
+                <span className="rounded-full bg-[#facc15]/15 px-2 py-0.5 font-bold text-[#facc15]">
+                  <Images className="mr-1 inline h-3 w-3" />
+                  {framesTotal} kadr · har {FRAME_SECONDS}s
+                </span>
+                <span className="text-[var(--text-tertiary)]">
+                  ≈ {Math.floor(durationTotal / 60)}:{String(durationTotal % 60).padStart(2, '0')}
+                </span>
                 {stats.failed > 0 && (
                   <span className="font-semibold text-red-400 inline-flex items-center gap-1">
                     <AlertTriangle className="h-3 w-3" /> {stats.failed} xato
@@ -274,16 +287,22 @@ export default function ScenesPage() {
               <button
                 type="button"
                 disabled={running}
-                onClick={() => generateAll(false)}
+                onClick={openFlow}
                 className="btn-yellow inline-flex items-center gap-2 disabled:opacity-60"
               >
-                {running ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
-                {t.generateAll}
+                <ExternalLink className="h-4 w-4" />
+                {t.generateAll} — Flow ({framesTotal} rasm)
               </button>
               <button
                 type="button"
                 disabled={running || stats.failed === 0}
-                onClick={() => generateAll(true)}
+                onClick={() => {
+                  const failed = scenes.filter((s) => s.status === 'failed');
+                  const next = scenes.map((s) => (s.status === 'failed' ? { ...s, status: 'pending' as const } : s));
+                  persist(next);
+                  toast.success(`${failed.length} ta xato qayta yuboriladi — Flow oynasida davom eting`);
+                  openFlow();
+                }}
                 className="btn-ghost-dark inline-flex items-center gap-2 disabled:opacity-40"
               >
                 <RotateCcw className="h-4 w-4" /> {t.retryErrors}
@@ -418,22 +437,24 @@ export default function ScenesPage() {
 
                 <button
                   type="button"
-                  disabled={running || active.status === 'generating'}
-                  onClick={async () => {
-                    setRunning(true);
-                    const res = await generateOne(active);
-                    setRunning(false);
-                    if (res === 'ok') toast.success(`Sahna ${active.num} vizuali tayyor`);
-                    else toast.error(`Sahna ${active.num} xato — qayta ishlash mumkin`);
+                  disabled={running}
+                  onClick={() => {
+                    // faqat shu sahna kadrlarini Flow'ga yuborish
+                    const prompt = active.frames
+                      .map((f, idx) => `#${String(idx + 1).padStart(2, '0')} ${f.prompt}`)
+                      .join('\n\n');
+                    try {
+                      sessionStorage.setItem('nurauto_flow_frames', prompt);
+                      sessionStorage.setItem('nurauto_flow_frame_count', String(active.frames.length));
+                      sessionStorage.setItem('nurauto_flow_style', styleTag);
+                    } catch {}
+                    toast.success(`Sahna ${active.num}: ${active.frames.length} kadr Flow'ga tayyor`);
+                    window.location.href = '/dashboard/image?flow=1';
                   }}
                   className="btn-yellow w-full inline-flex items-center justify-center gap-2 disabled:opacity-60"
                 >
-                  {active.status === 'generating' ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Sparkles className="h-4 w-4" />
-                  )}
-                  {t.generateVisual}
+                  <ExternalLink className="h-4 w-4" />
+                  {t.generateVisual} — Flow
                 </button>
 
                 {active.status === 'done' && (
@@ -446,6 +467,90 @@ export default function ScenesPage() {
                     Xato: generator (Flow/Veo) javob bermadi
                   </p>
                 )}
+
+                {/* ── Kadrlar: har 6 sekundga 1 rasm ── */}
+                <div className="border-t border-[#232329] pt-3">
+                  <p className="field-label !mb-1 inline-flex items-center gap-1.5">
+                    <Images className="h-3 w-3" /> Kadrlar (har {FRAME_SECONDS}s)
+                  </p>
+                  <div className="mb-2 rounded-lg bg-[#0c0c11] px-2.5 py-1.5 text-[11px] text-[var(--text-tertiary)]">
+                    Sahna: <b className="text-white">{active.durationSec || estimateSeconds(active.voiceText)}s</b> →{' '}
+                    <b className="text-[#facc15]">{framesForSeconds(active.durationSec || estimateSeconds(active.voiceText))} rasm</b>
+                  </div>
+
+                  <div className="mb-2 flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const sec = active.durationSec || estimateSeconds(active.voiceText);
+                        const need = framesForSeconds(sec) + 1;
+                        updateScene(active.id, {
+                          frameCount: need,
+                          durationSec: need * FRAME_SECONDS,
+                          frames: [
+                            ...active.frames,
+                            { num: 0, prompt: `${active.visualDesc} ${SHOT_ANGLES_UI[active.frames.length % SHOT_ANGLES_UI.length]}` },
+                          ],
+                        });
+                        toast.success('Rasm qo\'shildi (+6s)');
+                      }}
+                      className="btn-ghost-dark inline-flex flex-1 items-center justify-center gap-1.5 !py-1.5 text-[11px]"
+                    >
+                      <Plus className="h-3 w-3" /> + 1 rasm
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const base = active.durationSec || estimateSeconds(active.voiceText);
+                        const need = framesForSeconds(base);
+                        updateScene(active.id, {
+                          frameCount: need,
+                          frames: Array.from({ length: need }, (_, f) => ({
+                            num: 0,
+                            prompt: `${active.visualDesc} ${SHOT_ANGLES_UI[f % SHOT_ANGLES_UI.length]}`,
+                          })),
+                        });
+                        toast.success(`Kadrlar sahna davomiyligiga moslandi: ${need} rasm`);
+                      }}
+                      className="btn-ghost-dark inline-flex flex-1 items-center justify-center gap-1.5 !py-1.5 text-[11px]"
+                    >
+                      <Sparkles className="h-3 w-3" /> Moslash
+                    </button>
+                  </div>
+
+                  <div className="max-h-40 space-y-1 overflow-y-auto pr-1">
+                    {active.frames.map((f, idx) => (
+                      <div key={idx} className="flex items-start gap-1.5 rounded-lg border border-[#232329] bg-[#0c0c11] p-1.5">
+                        <span className="mt-0.5 shrink-0 rounded bg-[#facc15]/15 px-1.5 font-mono text-[10px] font-extrabold text-[#facc15]">
+                          {idx + 1}
+                        </span>
+                        <p className="line-clamp-2 text-[10.5px] leading-snug text-[var(--text-tertiary)]">{f.prompt}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* ── Flow'ga o'tish ── */}
+                <div className="border-t border-[#232329] pt-3">
+                  <button
+                    type="button"
+                    onClick={openFlow}
+                    className="btn-yellow w-full inline-flex items-center justify-center gap-2"
+                  >
+                    <ExternalLink className="h-4 w-4" /> Flow&apos;ga o&apos;tish ({framesTotal} rasm)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={copyAllFrames}
+                    className="btn-ghost-dark mt-2 w-full inline-flex items-center justify-center gap-2 text-[11.5px]"
+                  >
+                    <Copy className="h-3.5 w-3.5" /> #01..#NN shablonni nusxalash
+                  </button>
+                  <p className="mt-2 text-[10.5px] leading-relaxed text-[var(--text-tertiary)]">
+                    Rasm har {FRAME_SECONDS} sekundda almashadi — {durationTotal}s video uchun {framesTotal} rasm.
+                    Flow oynasi ochiladi, kengaytma shablonni yuboradi va har 6 ta rasmdan keyin avtomatik <b>continue</b> yozadi.
+                  </p>
+                </div>
 
                 <div className="border-t border-[#232329] pt-3 text-[11px] leading-relaxed text-[var(--text-tertiary)]">
                   Natija aralash vizual bo&apos;ladi — video / foto / video / foto ketma-ketligi, sahna mazmuniga qarab.

@@ -132,6 +132,28 @@ export interface Scene {
   status: SceneStatus;
   resultUrl: string | null;
   resultKind: 'video' | 'photo' | null;
+  /** Ushbu sahnaning taxminiy davomiyligi (sekund) — ovoz matnidan hisoblanadi */
+  durationSec: number;
+  /** Nechta kadr (rasm) kerak: har FRAME_SECONDS sekundga bittadan */
+  frameCount: number;
+  /** Yaratilgan kadrlar — kadr matni (Flow prompti) */
+  frames: Array<{ num: number; prompt: string }>;
+}
+
+/** Har 6 sekundda kadr almashadi (Flow uchun rasm soni shu qoidadan chiqadi) */
+export const FRAME_SECONDS = 6;
+
+/** O'qish tezligi: ~14 belgi/sekund (o'zbekcha ovoz uchun o'rtacha) */
+export const CHARS_PER_SECOND = 14;
+
+/** Matn uzunligidan davomiylik (sekund) */
+export function estimateSeconds(text: string): number {
+  return Math.max(FRAME_SECONDS, Math.round(text.trim().length / CHARS_PER_SECOND));
+}
+
+/** Davomiylikdan kadrlar soni: har 6 sekundga 1 rasm */
+export function framesForSeconds(seconds: number): number {
+  return Math.max(1, Math.ceil(seconds / FRAME_SECONDS));
 }
 
 const SCENES_KEY = 'nurauto_scenes_v1';
@@ -160,26 +182,102 @@ export function saveScenes(projectId: string, scenes: Scene[]) {
 }
 
 /** Ssenariyni ma'no bo'yicha sahnalarga bo'lish: Hook → Akt 1 → Akt 2 → Akt 3 */
+/** Kadr rakurslari — har bir 6 sekundlik kadr uchun navbat bilan */
+const SHOT_ANGLES = [
+  'wide establishing shot, scene-setting view',
+  'medium shot, main subject in action',
+  'close-up, emotion and detail focus',
+];
+
+/** Sahna matnidan vizual tavsif yasash (takrorlanmaydigan qism) */
+function sceneVisualBase(text: string): string {
+  return text
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 190);
+}
+
+/**
+ * Ssenariyni sahnalarga bo'lish + HAR 6 SEKUNDGA BITTA KADR rejasi.
+ * frames[] — Flow'ga ketadigan `#NN` promptlar (rasm soni shu yerdan olinadi).
+ */
 export function buildScenes(scriptText: string, styles: string[]): Scene[] {
   const styleTag = styles.filter(Boolean).join(', ');
-  return splitIntoScenes(scriptText).map((s, i) => ({
-    id: `sc-${i + 1}-${Math.random().toString(36).slice(2, 6)}`,
-    num: i + 1,
-    act: s.act,
-    voiceText: s.text,
-    visualDesc: s.text.length > 160 ? `${s.text.slice(0, 160)}…` : s.text,
-    visualPrompt: [
-      `#${String(i + 1).padStart(2, '0')} — ${s.text.slice(0, 120)}`,
-      'medium shot, camera slowly pushing in, central asian look, warm golden light',
-      styleTag ? `Style: ${styleTag}` : '',
-    ]
-      .filter(Boolean)
-      .join(' | '),
-    visualType: i % 2 === 0 ? 'ai-video' : 'image',
-    status: 'pending',
-    resultUrl: null,
-    resultKind: null,
+  const chunks = splitIntoScenes(scriptText);
+  const base = chunks.map((c) => sceneVisualBase(c.text));
+
+  return chunks.map((s, i) => {
+    const durationSec = estimateSeconds(s.text);
+    const frameCount = framesForSeconds(durationSec);
+    const frames = Array.from({ length: frameCount }, (_, f) => ({
+      num: 0, // keyin global raqamlashda to'ldiriladi
+      prompt: [
+        base[i] || `scene ${i + 1}`,
+        SHOT_ANGLES[f % SHOT_ANGLES.length],
+        // kadrlar orasida mazmun o'zgarsin: keyingi gap bo'lagini ham qo'shamiz
+        f > 0 && chunks[i + f] ? sceneVisualBase(chunks[i + f]!.text).slice(0, 90) : '',
+        'central asian look, warm golden light',
+        styleTag ? `Style: ${styleTag}` : '',
+      ]
+        .filter(Boolean)
+        .join(', '),
+    }));
+
+    return {
+      id: `sc-${i + 1}-${Math.random().toString(36).slice(2, 6)}`,
+      num: i + 1,
+      act: s.act,
+      voiceText: s.text,
+      visualDesc: base[i] ?? '',
+      visualPrompt: frames[0]?.prompt ?? '',
+      visualType: i % 2 === 0 ? 'ai-video' : 'image',
+      status: 'pending',
+      resultUrl: null,
+      resultKind: null,
+      durationSec,
+      frameCount,
+      frames,
+    } as Scene;
+  });
+}
+
+/** Barcha sahnalar kadrlarini global `#01..#NN` qilib raqamlash */
+export function numberAllFrames(scenes: Scene[]): Scene[] {
+  let n = 1;
+  return scenes.map((s) => ({
+    ...s,
+    frames: s.frames.map((f) => {
+      const withNum = { ...f, num: n };
+      n += 1;
+      return withNum;
+    }),
   }));
+}
+
+/** Umumiy kadrlar soni (Flow'ga ketadigan rasmlar) */
+export function totalFrames(scenes: Scene[]): number {
+  return scenes.reduce((sum, s) => sum + framesForSeconds(s.durationSec || estimateSeconds(s.voiceText)), 0);
+}
+
+/** Umumiy davomiylik (sekund) */
+export function totalDuration(scenes: Scene[]): number {
+  return scenes.reduce(
+    (sum, s) => sum + (s.durationSec || estimateSeconds(s.voiceText)),
+    0,
+  );
+}
+
+/** Flow uchun `#01 ...` kadrlar ro'yxati (bitta shablonda) */
+export function buildFramePromptList(scenes: Scene[]): string {
+  const numbered = numberAllFrames(scenes);
+  const lines: string[] = [];
+  for (const s of numbered) {
+    for (const f of s.frames) {
+      lines.push(`#${String(f.num).padStart(2, '0')} ${f.prompt}`);
+    }
+  }
+  return lines.join('\n\n');
 }
 
 export function sceneStats(scenes: Scene[]) {
