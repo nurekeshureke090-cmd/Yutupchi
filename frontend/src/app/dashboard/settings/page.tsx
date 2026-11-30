@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { modelSettingsApi, settingsApi, type ImageModelInfo, type ModelSettingsData } from '@/lib/api';
+import { modelSettingsApi, settingsApi, youtubeApi, type ImageModelInfo, type ModelSettingsData } from '@/lib/api';
 import { motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 import {
@@ -349,9 +349,22 @@ export default function SettingsPage() {
                           }
                           setTestingYt(true);
                           try {
-                            const res = await settingsApi.testYoutube(val.trim());
-                            toast.success(res.message || 'Kalit ishlayapti');
-                            setYtStatus('ok');
+                            // 1) brauzerdan to'g'ridan-to'g'ri Google'ga (server shart emas)
+                            const local = await youtubeApi.testKey(val.trim());
+                            if (local.ok) {
+                              toast.success(local.message);
+                              setYtStatus('ok');
+                            } else {
+                              // 2) backend orqali (env kaliti / boshqa tarmoq)
+                              try {
+                                const res = await settingsApi.testYoutube(val.trim());
+                                toast.success(res.message || 'Kalit ishlayapti');
+                                setYtStatus('ok');
+                              } catch {
+                                toast.error(local.message);
+                                setYtStatus('fail');
+                              }
+                            }
                           } catch (err) {
                             const msg = err instanceof Error ? err.message : 'Tekshirishda xatolik';
                             toast.error(msg);

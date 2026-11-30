@@ -14,6 +14,7 @@ import {
 } from './security';
 import { DEMO, demoRespond, demoAudioLanguages } from './demo';
 import { uz } from './translations';
+import { fetchChannelInsight, fetchTranscript, testYouTubeKey } from '@/lib/youtube/client';
 import type {
   APIResponse,
   User,
@@ -45,6 +46,22 @@ import type {
   PrivacyStatus,
   VideoUploadResponse,
 } from '@/types';
+
+/**
+ * YouTube kaliti: Sozlamalar (`nurauto_settings_v1`) → apiKeys.youtubeApiKey.
+ * Kalit faqat brauzerda qoladi; YouTube'ga to'g'ridan-to'g'ri yuboriladi.
+ */
+export function getStoredYouTubeKey(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const raw = window.localStorage.getItem('nurauto_settings_v1');
+    if (!raw) return '';
+    const parsed = JSON.parse(raw) as { apiKeys?: { youtubeApiKey?: string } };
+    return (parsed.apiKeys?.youtubeApiKey ?? '').trim();
+  } catch {
+    return '';
+  }
+}
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4502';
 
@@ -323,20 +340,51 @@ export const youtubeApi = {
     return apiFetch<ChannelAnalysisResponse>('/youtube/analyze-channel', { method: 'POST' }, API_BASE, 180_000);
   },
 
-  /** POST /youtube/insights — vidIQ uslubidagi kanal tahlili (ID / @handle / havola) */
+  /**
+   * Kanal tahlili (ID / @handle / havola).
+   * Kalit bo'lsa — brauzerdan to'g'ridan-to'g'ri YouTube Data API v3 (backend shart emas),
+   * aks holda backend `/youtube/insights` (server kaliti bilan).
+   */
   async insights(channel: string, limit = 20): Promise<ChannelInsight> {
-    return apiFetch<ChannelInsight>(
-      '/youtube/insights',
-      { method: 'POST', body: JSON.stringify({ channel, limit }) },
-      API_BASE,
-      120_000,
-    );
+    const localKey = getStoredYouTubeKey();
+    if (localKey) return fetchChannelInsight(channel, limit, localKey);
+    try {
+      return await apiFetch<ChannelInsight>(
+        '/youtube/insights',
+        { method: 'POST', body: JSON.stringify({ channel, limit }) },
+        API_BASE,
+        120_000,
+      );
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 0 || err.status === 404 || err.status === 405)) {
+        throw new ApiError(
+          400,
+          "YouTube API kaliti kiritilmagan. Sozlamalar → Ulanishlar → YouTube Data API v3 ga kalitni qo'ying.",
+        );
+      }
+      throw err;
+    }
   },
 
-  /** GET /youtube/transcript/:videoId — video to'liq matni */
+  /** Transkript: kalit/backend bo'lishidan qat'i nazar brauzerda olinadi */
   async transcript(videoId: string, lang?: string): Promise<TranscriptResult> {
-    const qs = lang ? `?lang=${encodeURIComponent(lang)}` : '';
-    return apiFetch<TranscriptResult>(`/youtube/transcript/${videoId}${qs}`, {}, API_BASE, 90_000);
+    try {
+      const result = await fetchTranscript(videoId, lang);
+      if (result.available) return result;
+    } catch {
+      /* backendga urinib ko'ramiz */
+    }
+    try {
+      const qs = lang ? `?lang=${encodeURIComponent(lang)}` : '';
+      return await apiFetch<TranscriptResult>(`/youtube/transcript/${videoId}${qs}`, {}, API_BASE, 90_000);
+    } catch {
+      return { videoId, language: null, available: false, lines: [], text: '', srt: '', source: 'unavailable' };
+    }
+  },
+
+  /** Kalitni joyida tekshirish (Google'ga to'g'ridan-to'g'ri so'rov) */
+  async testKey(key: string): Promise<{ ok: boolean; message: string }> {
+    return testYouTubeKey(key);
   },
 
   /** POST /youtube/analyze-transcript — transkriptni AI bilan tahlil qilish */

@@ -23,10 +23,11 @@ import {
   BarChart3,
   Sparkles,
 } from 'lucide-react';
+import Link from 'next/link';
 import StepHeader from '@/components/dashboard/StepHeader';
 import { ACCENTS } from '@/components/dashboard/accents';
 import { useSettings } from '@/context/SettingsContext';
-import { youtubeApi } from '@/lib/api';
+import { youtubeApi, getStoredYouTubeKey } from '@/lib/api';
 import type { ChannelInsight, TranscriptResult, TranscriptAnalysis, VideoInsight } from '@/types';
 
 const YELLOW = ACCENTS.violet;
@@ -120,6 +121,10 @@ export default function InsightsPage() {
 
   const outliers = data?.videos.filter((v) => v.outlier >= 3).length ?? 0;
 
+  // YouTube kaliti (brauzerda saqlangan) — bo'lmasa shu yerda kiritiladi
+  const { apiKeys, setApiKey } = useSettings();
+  const hasKey = Boolean(apiKeys.youtubeApiKey?.trim()) || Boolean(getStoredYouTubeKey());
+
   return (
     <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-6">
       <StepHeader
@@ -129,6 +134,42 @@ export default function InsightsPage() {
         title="vidIQ uslubidagi tahlil"
         desc="Istalgan YouTube kanalni kiriting — videolar, outlierlar, taglar, kalit so'zlar va to'liq transkript."
       />
+
+      {/* Kalit holati */}
+      {!hasKey ? (
+        <div className="rounded-xl border border-[#facc15]/35 bg-[#facc15]/[0.06] p-3">
+          <p className="text-[12px] font-bold text-[#facc15]">YouTube Data API v3 kaliti kerak</p>
+          <p className="mt-0.5 text-[11px] text-[var(--text-tertiary)]">
+            Kalitni shu yerga qo&apos;ying — darhol saqlanadi va so&apos;rovlar to&apos;g&apos;ridan-to&apos;g&apos;ri
+            Google&apos;ga ketadi (server kerak emas).
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <input
+              type="password"
+              placeholder="AIza…"
+              onChange={(e) => setApiKey('youtubeApiKey', e.target.value.trim())}
+              className="field-input flex-1 font-mono text-[12px]"
+              autoComplete="off"
+            />
+            <a
+              href="https://console.cloud.google.com/apis/library/youtube.googleapis.com"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn-ghost-dark inline-flex items-center gap-1.5"
+            >
+              Kalit olish ↗
+            </a>
+            <Link href="/dashboard/settings" className="btn-ghost-dark inline-flex items-center gap-1.5">
+              Sozlamalar
+            </Link>
+          </div>
+        </div>
+      ) : (
+        <div className="flex items-center gap-2 text-[11px] text-[var(--text-tertiary)]">
+          <span className="active-badge">✓ YouTube API ulangan</span>
+          <span>· kalit brauzerda saqlanadi, serverga yuborilmaydi</span>
+        </div>
+      )}
 
       {/* Qidiruv */}
       <div className="card flex flex-col gap-3 sm:flex-row sm:items-center">
