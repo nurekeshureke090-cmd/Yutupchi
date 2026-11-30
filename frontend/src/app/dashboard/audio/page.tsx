@@ -258,6 +258,8 @@ export default function AudioPage() {
       if (!audio) return;
       audio.src = url;
       audio.currentTime = 0;
+      audio.playbackRate = Math.max(0.5, Math.min(2.0, 1 + settings.rate / 100));
+      audio.volume = Math.max(0.1, Math.min(1.0, 1 + settings.volume / 100));
       setPlayingVoice(voice.id);
       try {
         await audio.play();
@@ -456,7 +458,11 @@ export default function AudioPage() {
                   controls
                   preload="none"
                   src={audioFileUrl(part.audioUrl)}
-                  onPlay={() => setPlayingPart(part.part)}
+                  onPlay={(e) => {
+                    e.currentTarget.playbackRate = Math.max(0.5, Math.min(2.0, 1 + settings.rate / 100));
+                    e.currentTarget.volume = Math.max(0.1, Math.min(1.0, 1 + settings.volume / 100));
+                    setPlayingPart(part.part);
+                  }}
                   onPause={() => setPlayingPart(null)}
                   onEnded={() => setPlayingPart(null)}
                   className="mt-3 h-10 w-full"

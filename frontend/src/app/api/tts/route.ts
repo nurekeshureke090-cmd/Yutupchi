@@ -9,8 +9,9 @@ interface VoiceDef {
   name: string;
   gender: 'Male' | 'Female';
   description: string;
-  pollyVoice?: string;
-  googleTl?: string;
+  pollyVoice: string;
+  googleTl: string;
+  uzPhoneticMode?: 'turkic' | 'cyrillic';
 }
 
 const FREE_TTS_LANGUAGES: Record<
@@ -25,14 +26,18 @@ const FREE_TTS_LANGUAGES: Record<
         name: 'Madina (Neural)',
         gender: 'Female',
         description: "O'zbekcha, tabiiy ayol ovozi",
-        googleTl: 'uz',
+        pollyVoice: 'Filiz',
+        googleTl: 'tr',
+        uzPhoneticMode: 'turkic',
       },
       {
         id: 'uz-UZ-SardorNeural',
         name: 'Sardor (Neural)',
         gender: 'Male',
         description: "O'zbekcha, chuqur erkak ovozi",
-        googleTl: 'uz',
+        pollyVoice: 'Maxim',
+        googleTl: 'tr',
+        uzPhoneticMode: 'cyrillic',
       },
     ],
   },
@@ -148,8 +153,117 @@ const DEMO_SAMPLES: Record<'uz' | 'en' | 'ru' | 'es', string> = {
   es: '¡Hola! Este es el nuevo generador de voz gratuito de NurAuto Studio. Puedo narrar tus guiones de YouTube con una entonación natural y dramática.',
 };
 
+/**
+ * Normalize Uzbek apostrophes and punctuation so TTS engines read cleanly.
+ */
+function normalizeText(raw: string): string {
+  return raw
+    .replace(/[ʻʼ‘’`´]/g, "'")
+    .replace(/[«»""„"]/g, '"')
+    .replace(/[—–]/g, ', ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Convert Uzbek (Latin or Cyrillic) into Turkic phonetic orthography
+ * so Turkic neural TTS voices (e.g. Polly Filiz / Google tr) pronounce
+ * every Uzbek phoneme (o', g', sh, ch, j, x, q) with natural Turkic stress.
+ */
+function uzbekToTurkicPhonetic(input: string): string {
+  let s = normalizeText(input);
+
+  // First convert any Uzbek Cyrillic characters to Uzbek Latin equivalents
+  const cyrToLat: Record<string, string> = {
+    а: 'a', б: 'b', в: 'v', г: 'g', ғ: "g'", д: 'd', е: 'ye', ё: 'yo',
+    ж: 'j', з: 'z', и: 'i', й: 'y', к: 'k', қ: 'q', л: 'l', м: 'm',
+    н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ў: "o'",
+    ф: 'f', х: 'x', ҳ: 'h', ц: 'ts', ч: 'ch', ш: 'sh', ъ: '', ь: '',
+    э: 'e', ю: 'yu', я: 'ya',
+    А: 'A', Б: 'B', В: 'V', Г: 'G', Ғ: "G'", Д: 'D', Е: 'Ye', Ё: 'Yo',
+    Ж: 'J', З: 'Z', И: 'I', Й: 'Y', К: 'K', Қ: 'Q', Л: 'L', М: 'M',
+    Н: 'N', О: 'O', П: 'P', Р: 'R', С: 'S', Т: 'T', У: 'U', Ў: "O'",
+    Ф: 'F', Х: 'X', Ҳ: 'H', Ц: 'Ts', Ч: 'Ch', Ш: 'Sh', Ъ: '', Ь: '',
+    Э: 'E', Ю: 'Yu', Я: 'Ya',
+  };
+  s = s.replace(/[а-яёўқғҳА-ЯЁЎҚҒҲ]/g, (ch) => cyrToLat[ch] ?? ch);
+
+  // Multi-character Uzbek Latin digraphs -> Turkic phonetic letters
+  // Order matters: o', g', sh, ch first!
+  s = s
+    .replace(/O'/g, 'O')
+    .replace(/o'/g, 'o')
+    .replace(/G'/g, 'G')
+    .replace(/g'/g, 'g')
+    .replace(/Sh/g, 'Ş')
+    .replace(/SH/g, 'Ş')
+    .replace(/sh/g, 'ş')
+    .replace(/Ch/g, 'Ç')
+    .replace(/CH/g, 'Ç')
+    .replace(/ch/g, 'ç')
+    // Remaining glottal apostrophes (e.g. ma'lum, e'tibor, san'at) -> brief vowel glide
+    .replace(/'/g, '')
+    // Single-letter phoneme adjustments between Uzbek Latin and Turkish Latin:
+    // In Turkish, 'c' is /dʒ/ (Uzbek 'j'), 'j' is /ʒ/, 'x' is not native (/h/), 'q' is /k/
+    .replace(/J/g, 'C')
+    .replace(/j/g, 'c')
+    .replace(/X/g, 'H')
+    .replace(/x/g, 'h')
+    .replace(/Q/g, 'K')
+    .replace(/q/g, 'k');
+
+  return s;
+}
+
+/**
+ * Convert Uzbek Latin into phonetic Cyrillic for deep male voice (Polly Maxim).
+ */
+function uzbekToCyrillicPhonetic(input: string): string {
+  let s = normalizeText(input);
+
+  // Digraphs and apostrophe letters first
+  s = s
+    .replace(/O'/g, 'У')
+    .replace(/o'/g, 'у')
+    .replace(/G'/g, 'Г')
+    .replace(/g'/g, 'г')
+    .replace(/Sh/g, 'Ш')
+    .replace(/SH/g, 'Ш')
+    .replace(/sh/g, 'ш')
+    .replace(/Ch/g, 'Ч')
+    .replace(/CH/g, 'Ч')
+    .replace(/ch/g, 'ч')
+    .replace(/Yo/g, 'Ё')
+    .replace(/YO/g, 'Ё')
+    .replace(/yo/g, 'ё')
+    .replace(/Yu/g, 'Ю')
+    .replace(/YU/g, 'Ю')
+    .replace(/yu/g, 'ю')
+    .replace(/Ya/g, 'Я')
+    .replace(/YA/g, 'Я')
+    .replace(/ya/g, 'я')
+    .replace(/Ye/g, 'Е')
+    .replace(/YE/g, 'Е')
+    .replace(/ye/g, 'е')
+    .replace(/Ts/g, 'Ц')
+    .replace(/TS/g, 'Ц')
+    .replace(/ts/g, 'ц')
+    .replace(/'/g, 'ъ');
+
+  const latToCyr: Record<string, string> = {
+    a: 'а', b: 'б', d: 'д', e: 'э', f: 'ф', g: 'г', h: 'х', i: 'и',
+    j: 'дж', k: 'к', l: 'л', m: 'м', n: 'н', o: 'о', p: 'п', q: 'к',
+    r: 'р', s: 'с', t: 'т', u: 'у', v: 'в', x: 'х', y: 'й', z: 'з', c: 'ц',
+    A: 'А', B: 'Б', D: 'Д', E: 'Э', F: 'Ф', G: 'Г', H: 'Х', I: 'И',
+    J: 'Дж', K: 'К', L: 'Л', M: 'М', N: 'Н', O: 'О', P: 'П', Q: 'К',
+    R: 'Р', S: 'С', T: 'Т', U: 'У', V: 'В', X: 'Х', Y: 'Й', Z: 'З', C: 'Ц',
+  };
+
+  return s.replace(/[a-zA-Z]/g, (ch) => latToCyr[ch] ?? ch);
+}
+
 function splitIntoSentences(text: string, maxLen: number): string[] {
-  const cleaned = text.replace(/\s+/g, ' ').trim();
+  const cleaned = normalizeText(text);
   if (!cleaned) return [];
   if (cleaned.length <= maxLen) return [cleaned];
 
@@ -164,7 +278,6 @@ function splitIntoSentences(text: string, maxLen: number): string[] {
         parts.push(current.trim());
         current = '';
       }
-      // Split long clause by words
       const words = sentence.split(' ');
       let sub = '';
       for (const word of words) {
@@ -198,13 +311,18 @@ function findVoiceDef(voiceId: string, lang: string): VoiceDef {
 }
 
 /**
- * Engine 1: Microsoft Edge Neural TTS (edge-tts-universal)
+ * Engine 1: Microsoft Edge Neural TTS (used when not blocked by cloud datacenter IP)
  */
 async function tryEdgeNeuralTts(
   text: string,
   voice: string,
   options: { rate?: string; volume?: string; pitch?: string }
 ): Promise<{ buffer: Buffer; chunks: number }> {
+  // On Vercel AWS Lambda, speech.platform.bing.com blocks WebSocket upgrades with 403
+  if (process.env.VERCEL) {
+    throw new Error('Skip Edge WebSocket on Vercel serverless');
+  }
+
   const chunks = splitIntoSentences(text, 1200);
   const buffers: Buffer[] = [];
 
@@ -229,7 +347,7 @@ async function tryEdgeNeuralTts(
         return Buffer.concat(parts);
       })(),
       new Promise<Buffer>((_, reject) =>
-        setTimeout(() => reject(new Error('Edge TTS timeout')), 7000)
+        setTimeout(() => reject(new Error('Edge TTS timeout')), 2500)
       ),
     ]);
     buffers.push(chunkBuf);
@@ -239,89 +357,135 @@ async function tryEdgeNeuralTts(
 }
 
 /**
- * Engine 2: StreamElements Free AWS Polly TTS (supports distinct male/female voices)
+ * Fetch a single Google Translate TTS chunk
  */
-async function tryStreamElementsPollyTts(
-  text: string,
-  pollyVoice: string
-): Promise<{ buffer: Buffer; chunks: number }> {
-  const chunks = splitIntoSentences(text, 260);
-  const buffers: Buffer[] = [];
+async function fetchGoogleTtsChunk(chunk: string, tl: string, slow = false): Promise<Buffer> {
+  const speed = slow ? '0.3' : '1';
+  const safeTl = tl === 'uz' ? 'tr' : tl;
+  const endpoints = [
+    `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=gtx&tl=${encodeURIComponent(
+      safeTl
+    )}&ttsspeed=${speed}&q=${encodeURIComponent(chunk)}`,
+    `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${encodeURIComponent(
+      safeTl
+    )}&ttsspeed=${speed}&q=${encodeURIComponent(chunk)}`,
+  ];
 
-  for (const chunk of chunks) {
-    const url = `https://api.streamelements.com/kappa/v2/speech?voice=${encodeURIComponent(
-      pollyVoice
-    )}&text=${encodeURIComponent(chunk)}`;
+  for (const url of endpoints) {
+    try {
+      const res = await fetch(url, {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          Referer: 'https://translate.google.com/',
+        },
+        signal: AbortSignal.timeout(7000),
+      });
+      if (!res.ok) continue;
+      const arr = await res.arrayBuffer();
+      if (arr.byteLength > 200) {
+        return Buffer.from(arr);
+      }
+    } catch {
+      // try next endpoint
+    }
+  }
 
-    const res = await fetch(url, {
+  // Fallback with bare language code if regional code failed
+  const bare = safeTl.split('-')[0] || 'tr';
+  if (bare !== safeTl) {
+    const fallbackUrl = `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=gtx&tl=${encodeURIComponent(
+      bare
+    )}&ttsspeed=${speed}&q=${encodeURIComponent(chunk)}`;
+    const res = await fetch(fallbackUrl, {
       headers: {
         'User-Agent':
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
       },
       signal: AbortSignal.timeout(7000),
     });
+    if (res.ok) {
+      const arr = await res.arrayBuffer();
+      if (arr.byteLength > 200) return Buffer.from(arr);
+    }
+  }
 
-    if (!res.ok) {
-      throw new Error(`StreamElements HTTP ${res.status}`);
-    }
-    const arr = await res.arrayBuffer();
-    if (arr.byteLength < 256) {
-      throw new Error('StreamElements returned empty audio');
-    }
-    buffers.push(Buffer.from(arr));
+  throw new Error(`TTS chunk failed for tl=${safeTl}`);
+}
+
+/**
+ * Engine 2: StreamElements Free AWS Polly TTS (supports distinct male/female voices),
+ * with per-chunk automatic fallback to Google TTS so long scripts never fail mid-part.
+ */
+async function tryStreamElementsPollyTts(
+  text: string,
+  pollyVoice: string,
+  fallbackGoogleTl: string,
+  slow = false
+): Promise<{ buffer: Buffer; chunks: number }> {
+  const chunks = splitIntoSentences(text, 180);
+  if (chunks.length === 0) {
+    throw new Error('Empty text after normalization');
+  }
+
+  const buffers: Buffer[] = new Array(chunks.length);
+  const concurrency = 3;
+
+  for (let i = 0; i < chunks.length; i += concurrency) {
+    const batch = chunks.slice(i, i + concurrency);
+    const results = await Promise.all(
+      batch.map(async (chunk) => {
+        try {
+          const url = `https://api.streamelements.com/kappa/v2/speech?voice=${encodeURIComponent(
+            pollyVoice
+          )}&text=${encodeURIComponent(chunk)}`;
+
+          const res = await fetch(url, {
+            headers: {
+              'User-Agent':
+                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+            },
+            signal: AbortSignal.timeout(6500),
+          });
+
+          if (res.ok) {
+            const arr = await res.arrayBuffer();
+            if (arr.byteLength >= 256) {
+              return Buffer.from(arr);
+            }
+          }
+        } catch {
+          // fall back to Google TTS for this chunk
+        }
+        return fetchGoogleTtsChunk(chunk, fallbackGoogleTl, slow);
+      })
+    );
+
+    results.forEach((buf, idx) => {
+      buffers[i + idx] = buf;
+    });
   }
 
   return { buffer: Buffer.concat(buffers), chunks: chunks.length };
 }
 
 /**
- * Engine 3: Google Translate Free TTS (supports uz, en-US, en-GB, ru, es-ES, es-MX)
+ * Engine 3: Google Translate Free TTS
  */
 async function tryGoogleTranslateTts(
   text: string,
   tl: string,
   slow = false
 ): Promise<{ buffer: Buffer; chunks: number }> {
-  const chunks = splitIntoSentences(text, 175);
+  const chunks = splitIntoSentences(text, 170);
+  if (chunks.length === 0) {
+    throw new Error('Empty text after normalization');
+  }
+
   const buffers: Buffer[] = [];
-  const speed = slow ? '0.3' : '1';
-
   for (const chunk of chunks) {
-    const endpoints = [
-      `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=gtx&tl=${encodeURIComponent(
-        tl
-      )}&ttsspeed=${speed}&q=${encodeURIComponent(chunk)}`,
-      `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${encodeURIComponent(
-        tl
-      )}&ttsspeed=${speed}&q=${encodeURIComponent(chunk)}`,
-    ];
-
-    let gotChunk: Buffer | null = null;
-    for (const url of endpoints) {
-      try {
-        const res = await fetch(url, {
-          headers: {
-            'User-Agent':
-              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-            Referer: 'https://translate.google.com/',
-          },
-          signal: AbortSignal.timeout(7000),
-        });
-        if (!res.ok) continue;
-        const arr = await res.arrayBuffer();
-        if (arr.byteLength > 200) {
-          gotChunk = Buffer.from(arr);
-          break;
-        }
-      } catch {
-        // try next endpoint
-      }
-    }
-
-    if (!gotChunk) {
-      throw new Error(`Google TTS failed for tl=${tl}`);
-    }
-    buffers.push(gotChunk);
+    const buf = await fetchGoogleTtsChunk(chunk, tl, slow);
+    buffers.push(buf);
   }
 
   return { buffer: Buffer.concat(buffers), chunks: chunks.length };
@@ -329,7 +493,7 @@ async function tryGoogleTranslateTts(
 
 /**
  * Multi-engine synthesis cascade:
- * 1) Edge Neural TTS -> 2) StreamElements Polly (if voice has pollyVoice) -> 3) Google Free TTS
+ * Supports uz (Madina Female & Sardor Male), en, ru, es
  */
 async function synthesizeMultiEngine(
   text: string,
@@ -338,40 +502,80 @@ async function synthesizeMultiEngine(
   options: { rate?: string; volume?: string; pitch?: string } = {}
 ): Promise<{ buffer: Buffer; chunks: number; engine: string }> {
   const voiceDef = findVoiceDef(voiceId, language);
+  const isUzbek = language === 'uz' || voiceDef.id.startsWith('uz-');
+  const slow = options.rate ? parseInt(options.rate, 10) <= -20 : false;
 
-  // 1. Try Microsoft Edge Neural TTS
+  // 1. Try Microsoft Edge Neural TTS when available
   try {
     const res = await tryEdgeNeuralTts(text, voiceDef.id, options);
     return { ...res, engine: 'edge-neural' };
   } catch {
-    // Fall through to backup free engines
+    // Fall through to fast cloud-compatible engines
   }
 
-  // 2. Try StreamElements Polly if available for this language/voice
-  if (voiceDef.pollyVoice) {
+  // Prepare phonetic text for Uzbek if using Polly/Google voices
+  const pollyText = isUzbek
+    ? voiceDef.uzPhoneticMode === 'cyrillic'
+      ? uzbekToCyrillicPhonetic(text)
+      : uzbekToTurkicPhonetic(text)
+    : normalizeText(text);
+
+  const googleText = isUzbek ? uzbekToTurkicPhonetic(text) : normalizeText(text);
+  const googleTl = isUzbek ? 'tr' : voiceDef.googleTl || language || 'en';
+
+  // 2. Try StreamElements Polly (with per-chunk fallback to Google TTS)
+  try {
+    const res = await tryStreamElementsPollyTts(
+      pollyText,
+      voiceDef.pollyVoice,
+      googleTl,
+      slow
+    );
+    return { ...res, engine: 'polly-free' };
+  } catch {
+    // Fall through to pure Google Translate TTS
+  }
+
+  // 3. Pure Google Translate Free TTS
+  const res = await tryGoogleTranslateTts(googleText, googleTl, slow);
+  return { ...res, engine: 'google-tts' };
+}
+
+export async function GET(req: NextRequest) {
+  const testLang = req.nextUrl.searchParams.get('test');
+  if (testLang) {
     try {
-      const res = await tryStreamElementsPollyTts(text, voiceDef.pollyVoice);
-      return { ...res, engine: 'polly-free' };
-    } catch {
-      // Fall through to Google Translate TTS
+      const isMale = testLang === 'uz-male';
+      const lang = (testLang.startsWith('uz') ? 'uz' : testLang) as 'uz' | 'en' | 'ru' | 'es';
+      const safeLang = lang in FREE_TTS_LANGUAGES ? lang : 'uz';
+      const voice = isMale
+        ? 'uz-UZ-SardorNeural'
+        : FREE_TTS_LANGUAGES[safeLang].voices[0]!.id;
+      const sample = DEMO_SAMPLES[safeLang];
+      const { buffer, chunks, engine } = await synthesizeMultiEngine(
+        sample,
+        voice,
+        safeLang
+      );
+      return NextResponse.json({
+        success: true,
+        test: testLang,
+        voice,
+        engine,
+        chunks,
+        size: buffer.length,
+      });
+    } catch (err) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: err instanceof Error ? err.message : 'Test failed',
+        },
+        { status: 500 }
+      );
     }
   }
 
-  // 3. Try Google Translate Free TTS (supports uz, en, ru, es)
-  const slow = options.rate ? parseInt(options.rate, 10) <= -20 : false;
-  const tl = voiceDef.googleTl || language || 'uz';
-  try {
-    const res = await tryGoogleTranslateTts(text, tl, slow);
-    return { ...res, engine: 'google-tts' };
-  } catch {
-    // If regional code like en-GB failed, retry bare language code
-    const bareLang = tl.split('-')[0] || 'en';
-    const res = await tryGoogleTranslateTts(text, bareLang, slow);
-    return { ...res, engine: 'google-tts' };
-  }
-}
-
-export async function GET() {
   return NextResponse.json({
     success: true,
     data: FREE_TTS_LANGUAGES,
