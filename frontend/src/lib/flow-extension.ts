@@ -1,14 +1,27 @@
 /**
- * NurAuto Flow Bridge kengaytmasi va Tampermonkey Userscript bilan aloqa.
+ * NurAuto Flow Bridge kengaytmasi va Tampermonkey Userscript bilan aloqa (v1.4.0).
  *
- * Kengaytma flow.google.com'ni avtomatlashtiradi: "+ Новый проект" bosadi,
- * promptni yozadi, Generate bosadi va natijani qaytaradi.
+ * Kengaytma flow.google.com'ni avtomatlashtiradi:
+ * 1) "+ Новый проект" tugmasini bosadi,
+ * 2) Barcha kadr promptlarini foydalanuvchi bergan shablon asosida BITTA xabarda
+ *    (#01, #02, ... va "After every 6 images, stop and wait until I write 'continue'") yuboradi,
+ * 3) Har 6 ta rasm tayyor bo'lib Flow to'xtaganda avtomatik "continue" deb yozib yuboradi,
+ * 4) Tayyor rasmlarni yig'ib NurAuto studiyasiga qaytaradi.
  */
 
 const PAGE = 'nurauto';
 const EXT = 'nurauto-ext';
 
 export const EXTENSION_NAME = 'NurAuto Flow Bridge';
+
+export const DEFAULT_FLOW_HEADER =
+  'I am making a history explainer video. Generate the images below ONE BY ONE, as separate images, in order. Do not combine them and do not skip any.';
+
+export const DEFAULT_FLOW_STYLE =
+  'flat 2D vector cartoon illustration, simple expressive characters with big heads and thick black outlines, educational history explainer style, slightly humorous, clean simple backgrounds, muted earthy palette (olive, brown, slate blue, sand) with bright red and yellow accents, 16:9 landscape, no text, no watermark, no gore.';
+
+export const DEFAULT_FLOW_BATCH_RULE =
+  'Before each image write only its number (e.g. "#06"). After every 6 images, stop and wait until I write "continue".';
 
 export interface FlowItem {
   id: string;
@@ -55,6 +68,59 @@ interface ExtMessage {
   stats?: { done: number; total: number; cancelled: boolean };
 }
 
+/**
+ * Strip repetitive style/continuity wrappers from a single shot prompt so it fits cleanly after #01, #02...
+ */
+export function cleanSceneDescription(raw: string): string {
+  return raw
+    .replace(/^Cinematic 4K,\s*YouTube thumbnail quality,\s*/i, '')
+    .replace(
+      /,?\s*horror atmosphere,\s*dramatic lighting,\s*high contrast,\s*photorealistic,\s*movie poster style,\s*16:9 aspect ratio,?\s*/gi,
+      ', '
+    )
+    .replace(/\s*Same scene,\s*(same location,\s*same characters,\s*)?shot \d+ of \d+\.?/gi, '')
+    .replace(/,\s*,/g, ',')
+    .replace(/^[,\s]+|[,\s.]+$/g, '')
+    .trim();
+}
+
+/**
+ * Build the exact Flow Master Prompt Template:
+ * Header + STYLE + "Before each image write only its number... After every 6 images, stop and wait until I write 'continue'" + #01, #02...
+ */
+export function buildFlowMasterTemplate(
+  items: Array<{ prompt: string }>,
+  options?: {
+    header?: string;
+    style?: string;
+    batchRule?: string;
+  }
+): string {
+  const header = (options?.header ?? DEFAULT_FLOW_HEADER).trim();
+  const style = (options?.style ?? DEFAULT_FLOW_STYLE).trim();
+  const batchRule = (options?.batchRule ?? DEFAULT_FLOW_BATCH_RULE).trim();
+
+  const lines = items.map((item, idx) => {
+    const trimmed = item.prompt.trim();
+    if (/^#\d+\b/.test(trimmed)) {
+      return trimmed;
+    }
+    const num = String(idx + 1).padStart(2, '0');
+    const clean = cleanSceneDescription(trimmed) || trimmed;
+    return `#${num} ${clean}`;
+  });
+
+  return [
+    header,
+    '',
+    `STYLE for EVERY image (keep it identical across all images): ${style}`,
+    '',
+    batchRule,
+    '',
+    lines.join('\n\n'),
+  ].join('\n');
+}
+
 function post(msg: Record<string, unknown>): void {
   window.postMessage({ source: PAGE, ...msg }, '*');
   if (msg.type === 'PING') {
@@ -65,10 +131,10 @@ function post(msg: Record<string, unknown>): void {
       type: 'NURAUTO_RUN_FLOW',
       jobId: msg.jobId,
       items: msg.items,
+      masterPrompt: msg.masterPrompt,
       ts: Date.now(),
     };
     window.postMessage(payload, '*');
-    // Shared DOM attribute bridge for Firefox/Android Tampermonkey sandbox
     if (typeof document !== 'undefined') {
       document.documentElement.setAttribute('data-nurauto-job', JSON.stringify(payload));
     }
@@ -80,9 +146,6 @@ function post(msg: Record<string, unknown>): void {
   }
 }
 
-/**
- * Kengaytma yoki Userscript o'rnatilganini tekshirish.
- */
 export function isExtensionInstalled(): boolean {
   if (typeof document === 'undefined') return false;
   return Boolean(
@@ -90,7 +153,6 @@ export function isExtensionInstalled(): boolean {
   );
 }
 
-/** Kengaytma versiyasi (o'rnatilmagan bo'lsa null) */
 export function extensionVersion(): string | null {
   if (typeof document === 'undefined') return null;
   const meta = document.querySelector(
@@ -99,9 +161,6 @@ export function extensionVersion(): string | null {
   return meta?.getAttribute('content') ?? null;
 }
 
-/**
- * Kengaytmani ping qilish — haqiqatan javob berishini yoki meta belgisini tekshiradi.
- */
 export function pingExtension(timeoutMs = 2000): Promise<boolean> {
   if (typeof window === 'undefined') return Promise.resolve(false);
   if (isExtensionInstalled()) return Promise.resolve(true);
@@ -145,12 +204,10 @@ export function pingExtension(timeoutMs = 2000): Promise<boolean> {
   });
 }
 
-/**
- * Promptlarni Flow'da generatsiya qilish.
- */
 export function runFlow(
   items: FlowItem[],
   handlers: {
+    masterPrompt?: string;
     onProgress?: (p: FlowProgress) => void;
     onMedia?: (m: FlowMedia) => void;
   } = {}
@@ -158,6 +215,10 @@ export function runFlow(
   const jobId = `job-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const media: FlowMedia[] = [];
   const errList: Array<{ id: string; error: string }> = [];
+
+  const masterPrompt =
+    handlers.masterPrompt?.trim() ||
+    (items.length === 1 ? items[0]!.prompt : buildFlowMasterTemplate(items));
 
   let cancel = () => { /* replaced below */ };
 
@@ -200,7 +261,7 @@ export function runFlow(
             phase: 'generating',
             current: msg.done ?? msg.current ?? 0,
             total: msg.total ?? items.length,
-            batchSize: msg.batchSize ?? 20,
+            batchSize: msg.batchSize ?? 6,
             message: msg.message ?? '',
           });
           break;
@@ -245,7 +306,6 @@ export function runFlow(
 
     window.addEventListener('message', onMessage);
 
-    // Poll shared DOM attribute for Firefox Tampermonkey events
     const domPoll = setInterval(() => {
       if (typeof document === 'undefined') return;
       const raw = document.documentElement.getAttribute('data-nurauto-event');
@@ -270,11 +330,11 @@ export function runFlow(
       phase: 'preparing',
       current: 0,
       total: items.length,
-      batchSize: 20,
-      message: 'Flow ochilmoqda...',
+      batchSize: 6,
+      message: 'Flow ochilmoqda va #01..#NN shablon yuborilmoqda...',
     });
 
-    post({ type: 'START', jobId, items });
+    post({ type: 'START', jobId, items, masterPrompt });
   });
 
   return { promise, cancel: () => cancel() };

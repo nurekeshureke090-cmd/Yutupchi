@@ -89,38 +89,47 @@ async function ensureSingleFlowTab() {
   return null;
 }
 
-function buildMasterBatchPrompt(items) {
+function cleanSceneText(raw) {
+  return String(raw || '')
+    .replace(/^Cinematic 4K,\s*YouTube thumbnail quality,\s*/i, '')
+    .replace(
+      /,?\s*horror atmosphere,\s*dramatic lighting,\s*high contrast,\s*photorealistic,\s*movie poster style,\s*16:9 aspect ratio,?\s*/gi,
+      ', '
+    )
+    .replace(/\s*Same scene,\s*(same location,\s*same characters,\s*)?shot \d+ of \d+\.?/gi, '')
+    .replace(/,\s*,/g, ',')
+    .replace(/^[,\s]+|[,\s.]+$/g, '')
+    .trim();
+}
+
+function buildMasterBatchPrompt(items, customMasterPrompt) {
+  if (typeof customMasterPrompt === 'string' && customMasterPrompt.trim()) {
+    return customMasterPrompt.trim();
+  }
   if (items.length === 1) {
-    return `${items[0].prompt}\n\nUshbu prompt bo'yicha 16:9 formatda 1 ta rasm generatsiya qil.`;
+    return items[0].prompt;
   }
 
-  const numberedList = items
-    .map((item, idx) => `${idx + 1}. ${item.prompt}`)
-    .join('\n\n');
+  const lines = items.map((item, idx) => {
+    const raw = String(item.prompt || '').trim();
+    if (/^#\d+\b/.test(raw)) return raw;
+    const num = String(idx + 1).padStart(2, '0');
+    const cleaned = cleanSceneText(raw) || raw;
+    return `#${num} ${cleaned}`;
+  });
 
-  return (
-    `Quyidagi ${items.length} ta sahna uchun barcha rasm promptlari ro'yxati:\n\n` +
-    `${numberedList}\n\n` +
-    `MUHIM TOPSHIRIQ: Yuqoridagi promptlarning har biri uchun 1 tadan (16:9 formatda) jami 20 tasini birdaniga generatsiya qil va to'xtamasdan davom et! (Generate 20 images at once for the numbered prompts above, 1 image per prompt in 16:9 aspect ratio, and continue!)`
-  );
+  return [
+    'I am making a history explainer video. Generate the images below ONE BY ONE, as separate images, in order. Do not combine them and do not skip any.',
+    '',
+    'STYLE for EVERY image (keep it identical across all images): flat 2D vector cartoon illustration, simple expressive characters with big heads and thick black outlines, educational history explainer style, slightly humorous, clean simple backgrounds, muted earthy palette (olive, brown, slate blue, sand) with bright red and yellow accents, 16:9 landscape, no text, no watermark, no gore.',
+    '',
+    'Before each image write only its number (e.g. "#06"). After every 6 images, stop and wait until I write "continue".',
+    '',
+    lines.join('\n\n'),
+  ].join('\n');
 }
 
-function buildNextContinuationPrompt(items, startIdx) {
-  const remaining = items.slice(startIdx, startIdx + 8);
-  if (remaining.length === 0) {
-    return 'Next — qolgan rasmlarni 8 tadan birdaniga generatsiya qilishda davom et! (Continue generating the next 8 images at once!)';
-  }
-  const subList = remaining
-    .map((item, idx) => `${startIdx + idx + 1}. ${item.prompt}`)
-    .join('\n');
-
-  return (
-    `Next — ha, keyingi 8 tasini birdaniga generatsiya qilishda davom et! (Continue generating the next batch of 8 images at once):\n\n` +
-    `${subList}`
-  );
-}
-
-async function runJob(jobId, items, emit) {
+async function runJob(jobId, items, emit, customMasterPrompt) {
   const state = { cancelled: false };
   jobs.set(jobId, state);
 
@@ -129,7 +138,7 @@ async function runJob(jobId, items, emit) {
     type: 'PROGRESS',
     done: 0,
     total,
-    batchSize: 20,
+    batchSize: 6,
     message: `Flow va "+ Новый проект" tayyorlanmoqda (${total} ta prompt)...`,
   });
 
@@ -149,8 +158,8 @@ async function runJob(jobId, items, emit) {
   const capturedSet = new Set();
   let capturedCount = 0;
 
-  // Send 1 combined Master Prompt with all items + "20 tasini birdaniga generatsiya qil va davom et"
-  const masterPrompt = buildMasterBatchPrompt(items);
+  // Send 1 combined Master Template (#01..#NN + "After every 6 images, stop and wait until I write 'continue'")
+  const masterPrompt = buildMasterBatchPrompt(items, customMasterPrompt);
   const sendRes = await chrome.tabs
     .sendMessage(tab.id, { type: 'FLOW_SEND_TEXT', text: masterPrompt })
     .catch((err) => ({ ok: false, error: err?.message }));
@@ -166,14 +175,14 @@ async function runJob(jobId, items, emit) {
 
   let batchesSent = 1;
   let lastSentAt = Date.now();
-  const maxBatches = Math.ceil(total / 4) + 3;
+  const maxBatches = Math.ceil(total / 4) + 5;
 
   emit({
     type: 'PROGRESS',
     done: 0,
     total,
-    batchSize: 20,
-    message: `Barcha ${total} ta prompt bitta ro'yxatda yuborildi (20 talik batch)...`,
+    batchSize: 6,
+    message: `#01..#${String(total).padStart(2, '0')} shablon yuborildi (har 6 ta rasmdan keyin avto "continue")...`,
   });
 
   while (capturedCount < total && !state.cancelled) {
@@ -208,8 +217,8 @@ async function runJob(jobId, items, emit) {
         type: 'PROGRESS',
         done: Math.min(capturedCount, total),
         total,
-        batchSize: batchesSent === 1 ? 20 : 8,
-        message: `${Math.min(capturedCount, total)}/${total} rasm tayyor`,
+        batchSize: 6,
+        message: `#${String(Math.min(capturedCount, total)).padStart(2, '0')} rasm tayyor (${Math.min(capturedCount, total)}/${total})`,
       });
     }
 
@@ -220,16 +229,15 @@ async function runJob(jobId, items, emit) {
       continue;
     }
 
-    // Wait 3s and verify Flow really paused (e.g. after 20-limit asking to continue with 8)
-    await sleep(3000);
+    // Wait 3.5s and verify Flow really paused after 6 images waiting for "continue"
+    await sleep(3500);
     const recheck = await chrome.tabs.sendMessage(tab.id, { type: 'FLOW_SNAPSHOT_URLS' }).catch(() => null);
     if (!recheck?.ok || recheck.generating) continue;
 
     if (batchesSent >= maxBatches) break;
 
-    const nextPrompt = buildNextContinuationPrompt(items, capturedCount);
     const nextRes = await chrome.tabs
-      .sendMessage(tab.id, { type: 'FLOW_SEND_TEXT', text: nextPrompt })
+      .sendMessage(tab.id, { type: 'FLOW_SEND_TEXT', text: 'continue' })
       .catch(() => null);
 
     if (nextRes?.ok) {
@@ -239,8 +247,8 @@ async function runJob(jobId, items, emit) {
         type: 'PROGRESS',
         done: capturedCount,
         total,
-        batchSize: 8,
-        message: `20 talik limitdan so'ng "Next" (keyingi 8 ta) yuborildi (${capturedCount}/${total})...`,
+        batchSize: 6,
+        message: `6 ta rasmdan so'ng "continue" yuborildi (${capturedCount}/${total})...`,
       });
     }
   }
@@ -268,7 +276,7 @@ chrome.runtime.onConnect.addListener((port) => {
     }
 
     if (msg?.type === 'START') {
-      const { jobId, items } = msg;
+      const { jobId, items, masterPrompt } = msg;
       if (!Array.isArray(items) || items.length === 0) {
         port.postMessage({ type: 'ERROR', jobId, error: "Promptlar bo'sh" });
         return;
@@ -281,7 +289,7 @@ chrome.runtime.onConnect.addListener((port) => {
       };
 
       try {
-        await runJob(jobId, items, emit);
+        await runJob(jobId, items, emit, masterPrompt);
       } catch (err) {
         emit({ type: 'ERROR', error: err?.message || String(err) });
       }

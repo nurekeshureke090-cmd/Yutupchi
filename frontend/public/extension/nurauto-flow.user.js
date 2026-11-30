@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         NurAuto Flow Bridge (Auto + Новый проект, 20->8 Batch & Next)
+// @name         NurAuto Flow Bridge (v1.4.0 — #01..#NN Shablon + Auto "continue" har 6 ta rasmda)
 // @namespace    https://nurautoklentga.vercel.app/
-// @version      1.3.0
-// @description  flow.google.com da "+ Новый проект" bosadi, barcha promptlarni bitta xabarda yuborib "20 tasini birdaniga generatsiya qil va davom et" deydi, limitdan keyin avtomatik "Next (8 tadan davom et)" yuboradi.
+// @version      1.4.0
+// @description  flow.google.com da "+ Новый проект" bosadi, #01..#NN shablonni bitta xabarda yuboradi va har 6 ta rasmdan keyin avtomatik "continue" yozib oxirigacha generatsiya qiladi.
 // @author       NurAuto
 // @match        https://nurautoklentga.vercel.app/*
 // @match        https://*.vercel.app/*
@@ -21,10 +21,17 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.3.0';
+  const VERSION = '1.4.0';
   const JOB_KEY = 'nurauto_flow_job_v1';
   const EVENT_KEY = 'nurauto_flow_event_v1';
   const pageWin = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+
+  const DEFAULT_HEADER =
+    'I am making a history explainer video. Generate the images below ONE BY ONE, as separate images, in order. Do not combine them and do not skip any.';
+  const DEFAULT_STYLE =
+    'flat 2D vector cartoon illustration, simple expressive characters with big heads and thick black outlines, educational history explainer style, slightly humorous, clean simple backgrounds, muted earthy palette (olive, brown, slate blue, sand) with bright red and yellow accents, 16:9 landscape, no text, no watermark, no gore.';
+  const DEFAULT_BATCH_RULE =
+    'Before each image write only its number (e.g. "#06"). After every 6 images, stop and wait until I write "continue".';
 
   const isFlowSite =
     location.hostname.includes('flow.google.com') ||
@@ -55,6 +62,43 @@
       if (raw) return JSON.parse(raw);
     } catch {}
     return null;
+  }
+
+  function cleanSceneText(raw) {
+    return String(raw || '')
+      .replace(/^Cinematic 4K,\s*YouTube thumbnail quality,\s*/i, '')
+      .replace(
+        /,?\s*horror atmosphere,\s*dramatic lighting,\s*high contrast,\s*photorealistic,\s*movie poster style,\s*16:9 aspect ratio,?\s*/gi,
+        ', '
+      )
+      .replace(/\s*Same scene,\s*(same location,\s*same characters,\s*)?shot \d+ of \d+\.?/gi, '')
+      .replace(/,\s*,/g, ',')
+      .replace(/^[,\s]+|[,\s.]+$/g, '')
+      .trim();
+  }
+
+  function buildMasterTemplateFromItems(items) {
+    if (items.length === 1) {
+      return items[0].prompt;
+    }
+
+    const lines = items.map((item, idx) => {
+      const raw = String(item.prompt || '').trim();
+      if (/^#\d+\b/.test(raw)) return raw;
+      const num = String(idx + 1).padStart(2, '0');
+      const cleaned = cleanSceneText(raw) || raw;
+      return `#${num} ${cleaned}`;
+    });
+
+    return [
+      DEFAULT_HEADER,
+      '',
+      `STYLE for EVERY image (keep it identical across all images): ${DEFAULT_STYLE}`,
+      '',
+      DEFAULT_BATCH_RULE,
+      '',
+      lines.join('\n\n'),
+    ].join('\n');
   }
 
   // ============================================================================
@@ -127,11 +171,17 @@
 
     let lastJobTs = 0;
 
-    function startJobRequest(jobId, items) {
+    function startJobRequest(jobId, items, customMasterPrompt) {
       if (!Array.isArray(items) || items.length === 0) return;
+      const masterPrompt =
+        typeof customMasterPrompt === 'string' && customMasterPrompt.trim()
+          ? customMasterPrompt.trim()
+          : buildMasterTemplateFromItems(items);
+
       const job = {
         id: jobId || 'job-' + Date.now(),
         items,
+        masterPrompt,
         stage: 'need_initial_send',
         capturedCount: 0,
         capturedUrls: [],
@@ -146,8 +196,8 @@
         jobId: job.id,
         done: 0,
         total: items.length,
-        batchSize: 20,
-        message: 'flow.google.com ochilmoqda va barcha promptlar bitta ro\'yxatda yuborilmoqda...',
+        batchSize: 6,
+        message: 'flow.google.com ochilmoqda va #01..#NN shablon yuborilmoqda...',
       });
 
       const targetUrl = 'https://labs.google/fx/ru/tools/flow';
@@ -174,7 +224,7 @@
           if (parsed && parsed.ts && parsed.ts > lastJobTs && Array.isArray(parsed.items)) {
             lastJobTs = parsed.ts;
             document.documentElement.removeAttribute('data-nurauto-job');
-            startJobRequest(parsed.jobId, parsed.items);
+            startJobRequest(parsed.jobId, parsed.items, parsed.masterPrompt);
           }
         } catch {}
       }
@@ -200,7 +250,7 @@
         const ts = msg.ts || Date.now();
         if (ts <= lastJobTs) return;
         lastJobTs = ts;
-        startJobRequest(msg.jobId, msg.items);
+        startJobRequest(msg.jobId, msg.items, msg.masterPrompt);
       }
     }
 
@@ -302,9 +352,6 @@
     return null;
   }
 
-  /**
-   * Check if Google Flow is currently busy generating ("Остановить" button or "%" progress visible)
-   */
   function isFlowGenerating() {
     const buttons = document.querySelectorAll('button, [role="button"]');
     for (const btn of buttons) {
@@ -328,7 +375,6 @@
       }
     }
 
-    // Also check for active percentage indicator like "99 %" or "45 %" on cards
     const allSpans = document.querySelectorAll('span, div');
     for (const el of allSpans) {
       if (el.children.length > 0) continue;
@@ -377,7 +423,6 @@
   }
 
   function findSubmitButton(inputEl) {
-    // Never click submit if "Остановить" is visible!
     if (isFlowGenerating()) return null;
 
     const forbidden = [
@@ -416,13 +461,11 @@
           if (label === '+') return false;
           if (forbidden.some((f) => label.includes(f))) return false;
           const r = btn.getBoundingClientRect();
-          // Skip "+" attachment button on the far left of the input box
           if (r.left < inputRect.left + 48 && label.length <= 2) return false;
           return true;
         });
 
         if (localBtns.length > 0) {
-          // Pick the rightmost button inside the prompt box (the Send button)
           localBtns.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
           return localBtns[localBtns.length - 1];
         }
@@ -461,44 +504,6 @@
     return null;
   }
 
-  /**
-   * Build ONE single master prompt containing all prompts numbered 1..N
-   * plus the instruction to generate 20 at once and continue.
-   */
-  function buildMasterBatchPrompt(items) {
-    if (items.length === 1) {
-      return `${items[0].prompt}\n\nUshbu prompt bo'yicha 16:9 formatda 1 ta rasm generatsiya qil.`;
-    }
-
-    const numberedList = items
-      .map((item, idx) => `${idx + 1}. ${item.prompt}`)
-      .join('\n\n');
-
-    return (
-      `Quyidagi ${items.length} ta sahna uchun barcha rasm promptlari ro'yxati:\n\n` +
-      `${numberedList}\n\n` +
-      `MUHIM TOPSHIRIQ: Yuqoridagi promptlarning har biri uchun 1 tadan (16:9 formatda) jami 20 tasini birdaniga generatsiya qil va to'xtamasdan davom et! (Generate 20 images at once for the numbered prompts above, 1 image per prompt in 16:9 aspect ratio, and continue!)`
-    );
-  }
-
-  /**
-   * Build the "Next" continuation prompt when the 20-image limit pauses and asks to continue with 8 at a time.
-   */
-  function buildNextContinuationPrompt(items, startIdx) {
-    const remaining = items.slice(startIdx, startIdx + 8);
-    if (remaining.length === 0) {
-      return 'Next — qolgan rasmlarni 8 tadan birdaniga generatsiya qilishda davom et! (Continue generating the next 8 images at once!)';
-    }
-    const subList = remaining
-      .map((item, idx) => `${startIdx + idx + 1}. ${item.prompt}`)
-      .join('\n');
-
-    return (
-      `Next — ha, keyingi 8 tasini birdaniga generatsiya qilishda davom et! (Continue generating the next batch of 8 images at once):\n\n` +
-      `${subList}`
-    );
-  }
-
   function getGeneratedImageUrls() {
     const urls = [];
     const imgs = document.querySelectorAll('img[src]');
@@ -509,7 +514,6 @@
       const rect = img.getBoundingClientRect();
       const w = img.naturalWidth || rect.width;
       const h = img.naturalHeight || rect.height;
-      // Only include real generated images, not tiny icons/avatars
       if (w >= 180 && h >= 100) {
         if (!urls.includes(src)) {
           urls.push(src);
@@ -582,16 +586,14 @@
     const job = getStore(JOB_KEY);
     if (!job || !Array.isArray(job.items) || job.items.length === 0) return;
 
-    // Ignore jobs older than 30 minutes
-    if (Date.now() - (job.createdAt || 0) > 30 * 60 * 1000) {
+    if (Date.now() - (job.createdAt || 0) > 60 * 60 * 1000) {
       setStore(JOB_KEY, null);
       return;
     }
 
     busy = true;
     try {
-      // Ensure we are inside a project workspace (click "+ Новый проект" if on dashboard)
-      let input = findPromptInput();
+      const input = findPromptInput();
       if (!input) {
         const newProjBtn = findNewProjectButton();
         if (newProjBtn) {
@@ -606,7 +608,7 @@
         return;
       }
 
-      // STAGE 1: Send the single combined Master Prompt containing all prompts!
+      // STAGE 1: Send the single Master Template (#01..#NN + "After every 6 images, stop and wait until I write 'continue'")
       if (!job.stage || job.stage === 'need_initial_send') {
         if (isFlowGenerating()) {
           showFloatingBanner('Flow band — tugashi kutilmoqda...');
@@ -614,14 +616,14 @@
           return;
         }
 
-        // Snapshot existing images before we send the master prompt
         job.baselineUrls = getGeneratedImageUrls();
         job.capturedUrls = [];
         job.capturedCount = 0;
 
-        const masterPrompt = buildMasterBatchPrompt(job.items);
+        const masterPrompt =
+          job.masterPrompt || buildMasterTemplateFromItems(job.items);
         showFloatingBanner(
-          `Barcha ${job.items.length} ta prompt bitta xabarda yuborilmoqda (20 talik batch)...`
+          `#01..#${String(job.items.length).padStart(2, '0')} shablon Flow'ga yuborilmoqda...`
         );
 
         const sent = await sendTextToFlowChat(masterPrompt);
@@ -637,11 +639,11 @@
             jobId: job.id,
             done: 0,
             total: job.items.length,
-            batchSize: 20,
-            message: `Barcha ${job.items.length} ta prompt bitta ro'yxatda Flow'ga yuborildi (generatsiya boshlandi)...`,
+            batchSize: 6,
+            message: `#01..#${String(job.items.length).padStart(2, '0')} shablon yuborildi (har 6 ta rasmdan keyin avto "continue")...`,
           });
           showFloatingBanner(
-            `Yuborildi! Rasmlar generatsiyasi kutilmoqda (0/${job.items.length})...`
+            `Shablon yuborildi! Rasmlar kutilmoqda (0/${job.items.length})...`
           );
           await sleep(4000);
         }
@@ -649,13 +651,12 @@
         return;
       }
 
-      // STAGE 2: Monitor generated images & auto-send "Next (8 tadan davom et)" when batch pauses!
+      // STAGE 2: Monitor images & auto-send "continue" after every 6 images when Flow stops!
       if (job.stage === 'monitoring_batches') {
         const baselineSet = new Set(job.baselineUrls || []);
         const capturedSet = new Set(job.capturedUrls || []);
         const currentUrls = getGeneratedImageUrls();
 
-        // Stream any newly completed images back to NurAuto Studio
         for (const src of currentUrls) {
           if (baselineSet.has(src) || capturedSet.has(src)) continue;
           const itemIndex = job.capturedCount || 0;
@@ -684,12 +685,11 @@
             jobId: job.id,
             done: Math.min(job.capturedCount, job.items.length),
             total: job.items.length,
-            batchSize: job.batchesSent === 1 ? 20 : 8,
-            message: `Flow'da rasm tayyor bo'ldi (${Math.min(job.capturedCount, job.items.length)}/${job.items.length})`,
+            batchSize: 6,
+            message: `Flow'da #${String(Math.min(job.capturedCount, job.items.length)).padStart(2, '0')} rasm tayyor (${Math.min(job.capturedCount, job.items.length)}/${job.items.length})`,
           });
         }
 
-        // Check if all requested items have been generated!
         if ((job.capturedCount || 0) >= job.items.length) {
           emitToStudio({
             type: 'DONE',
@@ -706,7 +706,6 @@
           return;
         }
 
-        // Check if Flow is still actively generating ("Остановить" button or "%" indicator)
         const generatingNow = isFlowGenerating();
         const msSinceLastSend = Date.now() - (job.lastSentAt || 0);
 
@@ -718,22 +717,20 @@
           return;
         }
 
-        // Flow is no longer showing "Остановить"! Wait 3s and re-verify it really paused
-        await sleep(3000);
+        // Wait 3.5s and verify Flow has stopped and is waiting for "continue"
+        await sleep(3500);
         if (isFlowGenerating()) {
           busy = false;
           return;
         }
 
-        // Re-check if all items finished during the 3s pause
         if ((job.capturedCount || 0) >= job.items.length) {
           busy = false;
           return;
         }
 
-        // Limit of 20 (or 8) reached and Flow is asking "8 tadan davom etaymi?" -> Send "Next"!
-        const maxBatches = Math.ceil(job.items.length / 4) + 3;
-        if ((job.batchesSent || 1) >= maxBatches) {
+        const maxContinues = Math.ceil(job.items.length / 4) + 5;
+        if ((job.batchesSent || 1) >= maxContinues) {
           emitToStudio({
             type: 'DONE',
             jobId: job.id,
@@ -749,13 +746,13 @@
           return;
         }
 
-        const nextPrompt = buildNextContinuationPrompt(job.items, job.capturedCount || 0);
+        // Send exact "continue" as instructed in the prompt template!
         showFloatingBanner(
-          `"Next" yuborilmoqda — keyingi 8 ta rasm (${job.capturedCount || 0}/${job.items.length})...`
+          `6 ta rasm tugadi — "continue" yuborilmoqda (${job.capturedCount || 0}/${job.items.length})...`
         );
 
-        const sentNext = await sendTextToFlowChat(nextPrompt);
-        if (sentNext) {
+        const sentContinue = await sendTextToFlowChat('continue');
+        if (sentContinue) {
           job.batchesSent = (job.batchesSent || 1) + 1;
           job.lastSentAt = Date.now();
           setStore(JOB_KEY, job);
@@ -765,8 +762,8 @@
             jobId: job.id,
             done: job.capturedCount || 0,
             total: job.items.length,
-            batchSize: 8,
-            message: `20 talik limitdan so'ng "Next" (keyingi 8 ta) yuborildi (${job.capturedCount || 0}/${job.items.length})...`,
+            batchSize: 6,
+            message: `6 ta rasmdan so'ng "continue" yuborildi (${job.capturedCount || 0}/${job.items.length})...`,
           });
           await sleep(4000);
         }

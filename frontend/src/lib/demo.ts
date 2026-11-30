@@ -682,11 +682,19 @@ const SHOT_ANGLES = [
   'high angle shot looking down, subject small in the frame',
 ];
 
-/** Same prompt template the backend's ImageService.enhancePrompt() builds */
-function demoImagePrompt(visual: string, shotIndex = 0, totalShots = 1): string {
+/** Clean scene description for #01, #02... Flow template (no repetitive style/continuity clutter) */
+function demoImagePrompt(visual: string, shotIndex = 0, _totalShots = 1): string {
+  const cleaned = visual
+    .replace(/^Cinematic opening shot:\s*/i, '')
+    .replace(/^First clue scene for\s*/i, 'Scene of ')
+    .replace(/^Close-up dramatic reveal of\s*/i, 'Close-up of ')
+    .replace(/^Climax scene:\s*/i, '')
+    .replace(/^Aftermath wide shot\s*/i, 'Wide shot ')
+    .replace(/,?\s*cinematic 16:9/gi, '')
+    .trim();
+  if (shotIndex === 0) return cleaned;
   const angle = SHOT_ANGLES[shotIndex % SHOT_ANGLES.length];
-  const continuity = totalShots > 1 ? ` Same scene, shot ${shotIndex + 1} of ${totalShots}.` : '';
-  return `Cinematic 4K, YouTube thumbnail quality, ${visual}, horror atmosphere, dramatic lighting, high contrast, photorealistic, movie poster style, 16:9 aspect ratio, ${angle}.${continuity}`;
+  return `${cleaned}, ${angle}`;
 }
 
 export const demoImages: ImageGenerationResponse = {
