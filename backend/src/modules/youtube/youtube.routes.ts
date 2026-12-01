@@ -284,4 +284,15 @@ router.post('/analytics', authenticate, youtubeController.getAnalytics);
  */
 router.post('/disconnect', authenticate, youtubeController.disconnect);
 
+/**
+ * @swagger
+ * /youtube/radar:
+ *   post:
+ *     summary: Qizib turgan nishalarni topish (raqobat kam, tezlik yuqori)
+ *     tags: [YouTube]
+ *     security:
+ *       - bearerAuth: []
+ */
+router.post('/radar', authenticate, youtubeController.nicheRadar);
+
 export default router;
