@@ -183,10 +183,77 @@ async function handle(
   });
 }
 
-export const GET = handle;
-export const POST = handle;
-export const PUT = handle;
-export const PATCH = handle;
-export const DELETE = handle;
-export const HEAD = handle;
-export const OPTIONS = handle;
+/**
+ * Diagnostika: `/backend/diag`
+ *
+ * Bundle yuklanmasa ham javob beradi — shuning uchun Express'ga bog'liq emas.
+ * Vercel'da "bo'sh 500" bo'lganda haqiqiy sababni ko'rsatadi (fayl bormi,
+ * yuklanadimi, qanday xato).
+ */
+async function diag(): Promise<Response> {
+  const bundlePath = path.join(process.cwd(), '_backend', 'bundle.cjs');
+  const info: Record<string, unknown> = {
+    node: process.version,
+    cwd: process.cwd(),
+    bundlePath,
+    bundleExists: false,
+    bundleSize: 0,
+    appLoaded: false,
+    error: null as string | null,
+  };
+  try {
+    const fs = await import('node:fs');
+    const st = fs.statSync(bundlePath);
+    info.bundleExists = true;
+    info.bundleSize = st.size;
+  } catch (e) {
+    info.error = `stat: ${e instanceof Error ? e.message : String(e)}`;
+  }
+  try {
+    const app = await Promise.race([
+      (await import(/* webpackIgnore: true */ pathToFileURL(bundlePath).href)) as {
+        createApp?: unknown;
+      },
+      new Promise((_, rej) => setTimeout(() => rej(new Error('timeout 25s')), 25_000)),
+    ]);
+    const factory = (app as { createApp?: () => unknown }).createApp;
+    info.createAppType = typeof factory;
+    if (typeof factory === 'function') {
+      factory();
+      info.appLoaded = true;
+    }
+  } catch (e) {
+    info.error = `${info.error ? `${info.error} | ` : ''}load: ${
+      e instanceof Error ? `${e.message}\n${e.stack ?? ''}` : String(e)
+    }`;
+  }
+  return Response.json(info, { status: 200 });
+}
+
+/** Butun handler'ni o'raymiz: kutilmagan xato "bo'sh 500" bo'lmasin, sabab ko'rinsin */
+async function guarded(
+  req: Request,
+  ctx: { params: Promise<{ path?: string[] }> },
+): Promise<Response> {
+  const { path: segs } = await ctx.params;
+  if ((segs ?? []).join('/') === 'diag') return diag();
+  try {
+    return await handle(req, ctx);
+  } catch (error) {
+    const message = error instanceof Error ? `${error.message}\n${error.stack ?? ''}` : String(error);
+    return Response.json(
+      { error: 'proxy_crash', message: message.slice(0, 1200) },
+      { status: 500 },
+    );
+  }
+}
+
+type Ctx = { params: Promise<{ path?: string[] }> };
+
+export const GET = (req: Request, ctx: Ctx) => guarded(req, ctx);
+export const POST = (req: Request, ctx: Ctx) => guarded(req, ctx);
+export const PUT = (req: Request, ctx: Ctx) => guarded(req, ctx);
+export const PATCH = (req: Request, ctx: Ctx) => guarded(req, ctx);
+export const DELETE = (req: Request, ctx: Ctx) => guarded(req, ctx);
+export const HEAD = (req: Request, ctx: Ctx) => guarded(req, ctx);
+export const OPTIONS = (req: Request, ctx: Ctx) => guarded(req, ctx);
