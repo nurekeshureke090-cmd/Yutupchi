@@ -10,7 +10,7 @@ interface AuthContextType {
   user: User | null;
   isLoading: boolean;
   isAuthenticated: boolean;
-  login: () => void;
+  login: () => void | Promise<void>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
 }
@@ -85,8 +85,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     initAuth();
   }, [refreshUser]);
 
-  const login = useCallback(() => {
-    window.location.href = authApi.getGoogleAuthUrl();
+  /**
+   * Kirish — Google OAuth olib tashlangan.
+   * Eski chaqiruvlar buzilmasligi uchun funksiya saqlanadi, lekin u
+   * Google'ga yo'naltirmaydi: mehmon sessiyasi orqali kiradi.
+   */
+  const login = useCallback(async () => {
+    const token = await authApi.guestLogin();
+    if (token) {
+      setAccessToken(token);
+      window.location.href = '/dashboard';
+      return;
+    }
+    window.location.href = '/login';
   }, []);
 
   const logout = useCallback(async () => {

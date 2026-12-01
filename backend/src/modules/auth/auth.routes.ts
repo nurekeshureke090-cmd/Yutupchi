@@ -1,22 +1,19 @@
 import { Router, type RequestHandler } from 'express';
-import passport from 'passport';
 import { AuthController } from './auth.controller.js';
 import { authenticate } from './auth.middleware.js';
-import { googleConfigured } from './passport.js';
 
 const router = Router();
 const authController = new AuthController();
 
-/** Google sozlanmagan bo'lsa aniq xabar beramiz, passport xatosi emas */
-const requireGoogle: RequestHandler = (_req, res, next) => {
-  if (!googleConfigured) {
-    res.status(503).json({
-      success: false,
-      message: 'Google orqali kirish sozlanmagan',
-    });
-    return;
-  }
-  next();
+/**
+ * Google orqali KIRISH olib tashlangan.
+ * Eski havolalar/osib qolgan tugmalar uchun aniq javob qaytaramiz.
+ */
+const googleRemoved: RequestHandler = (_req, res) => {
+  res.status(410).json({
+    success: false,
+    message: "Google orqali kirish olib tashlangan. 'Kirish' tugmasidan foydalaning.",
+  });
 };
 
 /**
@@ -36,42 +33,29 @@ const requireGoogle: RequestHandler = (_req, res, next) => {
  *       302:
  *         description: Redirect to Google login
  */
-router.get(
-  '/google',
-  requireGoogle,
-  passport.authenticate('google', {
-    scope: ['profile', 'email'],
-    session: false,
-  })
-);
+/**
+ * @swagger
+ * /auth/google:
+ *   get:
+ *     summary: Olib tashlangan (410 Gone)
+ *     tags: [Auth]
+ *     responses:
+ *       410:
+ *         description: Google orqali kirish olib tashlangan
+ */
+router.get('/google', googleRemoved);
 
 /**
  * @swagger
  * /auth/google/callback:
  *   get:
- *     summary: Google OAuth callback
+ *     summary: Olib tashlangan (410 Gone)
  *     tags: [Auth]
- *     parameters:
- *       - in: query
- *         name: code
- *         schema:
- *           type: string
- *         description: Authorization code from Google
  *     responses:
- *       302:
- *         description: Redirect to frontend with token
- *       400:
- *         description: Authentication failed
+ *       410:
+ *         description: Google orqali kirish olib tashlangan
  */
-router.get(
-  '/google/callback',
-  requireGoogle,
-  passport.authenticate('google', {
-    session: false,
-    failureRedirect: `${process.env.FRONTEND_URL}/login?error=authentication_failed`,
-  }),
-  authController.googleCallback
-);
+router.get('/google/callback', googleRemoved);
 
 /**
  * @swagger

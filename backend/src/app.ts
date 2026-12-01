@@ -1,8 +1,8 @@
 import express, { type Express, type Request, type Response, type NextFunction } from "express";
 import cors from "cors";
 import cookieParser from "cookie-parser";
-import passport from "passport";
 import authRoutes from "./modules/auth/auth.routes.js";
+import { isGuestModeEnabled } from "./modules/auth/guest-mode.js";
 import youtubeRoutes from "./modules/youtube/youtube.routes.js";
 import researchRoutes from "./modules/research/research.routes.js";
 import aiRoutes from "./modules/ai/ai.routes.js";
@@ -98,7 +98,6 @@ export function createApp(): Express {
     }),
   );
 
-  app.use(passport.initialize());
   app.use("/storage", express.static("storage"));
 
   // ── Fon navbati: uzun generatsiyalar (Cloudflare 100s timeout chetlab o'tiladi) ──
@@ -164,7 +163,8 @@ export function createApp(): Express {
         imageFree: true,
         groq: has("GROQ_API_KEY"),
         youtubeApiKey: has("YOUTUBE_API_KEY"),
-        guestMode: process.env.GUEST_MODE === "true",
+        guestMode: isGuestModeEnabled(),
+        googleLogin: false, // Google kirish olib tashlangan
         ffmpeg: false,
         tmpOnly: true,
         version: "1.0.0",

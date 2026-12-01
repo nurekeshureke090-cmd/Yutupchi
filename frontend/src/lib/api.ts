@@ -288,8 +288,25 @@ async function doRefreshToken(): Promise<boolean> {
 
 // ===== Auth API =====
 export const authApi = {
+  /** @deprecated Google login olib tashlangan — login() mehmon sessiyasini ochadi */
   getGoogleAuthUrl(): string {
     return `${API_BASE}/auth/google`;
+  },
+
+  /** Server qaysi kirish usullarini qo'llab-quvvatlaydi (mehmon / Google) */
+  async capabilities(): Promise<{ guestMode: boolean; googleLogin: boolean } | null> {
+    try {
+      const res = await fetch(`${API_BASE}/capabilities`, { credentials: 'include' });
+      if (!res.ok) return null;
+      const json = await res.json();
+      const data = json?.data ?? json;
+      return {
+        guestMode: Boolean(data?.guestMode),
+        googleLogin: Boolean(data?.googleLogin),
+      };
+    } catch {
+      return null;
+    }
   },
 
   async getMe(): Promise<User> {
