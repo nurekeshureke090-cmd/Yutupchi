@@ -38,6 +38,11 @@ if (!fs.existsSync(beModules)) {
 
 // Native / og'ir modullar bundle qilinmaydi. Ular optional: yo'q bo'lsa backend
 // o'zi "database yo'q" rejimida ishlaydi (getDatabaseSafe).
+//
+// DIQQAT: `ws` bu ro'yxatda BO'LMASLIGI kerak. `isomorphic-ws` (edge-tts orqali)
+// `require('ws')` qiladi; `ws` external bo'lsa bundle uni runtime'da qidiradi va
+// Vercel'da topilmay "Cannot find module 'ws'" bilan butun API yiqiladi.
+// `ws` — sof JS (native emas), shuning uchun uni bundle ICHIGA qo'shamiz.
 const external = [
   "better-sqlite3",
   "sqlite3",
@@ -51,7 +56,6 @@ const external = [
   "puppeteer",
   "bufferutil",
   "utf-8-validate",
-  "ws",
 ];
 
 await build({

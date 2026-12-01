@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import Sidebar from '@/components/layout/Sidebar';
 import Header from '@/components/layout/Header';
@@ -11,15 +11,11 @@ import { AnimatePresence } from 'framer-motion';
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, isLoading } = useAuth();
-  const router = useRouter();
   const pathname = usePathname();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
 
-  useEffect(() => {
-    if (!isLoading && !isAuthenticated) {
-      router.replace('/login');
-    }
-  }, [isAuthenticated, isLoading, router]);
+  // LOGIN OLIB TASHLANGAN: foydalanuvchi hech qachon /login ga qaytarilmaydi.
+  // AuthContext tomonidan mehmon sessiyasi avtomatik ochiladi (parol/kalit yo'q).
 
   // Sahifa almashganda scroll'ni tepaga qaytarish (navigatsiya sezilishi uchun)
   useEffect(() => {

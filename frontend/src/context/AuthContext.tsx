@@ -97,7 +97,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       window.location.href = '/dashboard';
       return;
     }
-    window.location.href = '/login';
+    // LOGIN OLIB TASHLANGAN — hech qayerga yo'naltirmaymiz, o'rniga qayta urinamiz
+    window.location.reload();
   }, []);
 
   const logout = useCallback(async () => {

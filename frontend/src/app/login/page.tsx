@@ -35,6 +35,30 @@ export default function LoginPage() {
     authApi.capabilities().then(setCaps);
   }, []);
 
+  // LOGIN OLIB TASHLANGAN: sahifa ochilishi bilan mehmon sessiyasi avtomatik
+  // ochiladi va foydalanuvchi to'g'ridan-to'g'ri dashboard'ga o'tadi.
+  useEffect(() => {
+    if (isLoading || isAuthenticated) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const token = await authApi.guestLogin();
+        if (!cancelled && token) {
+          setAccessToken(token);
+          window.location.replace('/dashboard');
+        }
+      } catch (error) {
+        if (!cancelled) {
+          const msg = error instanceof Error ? error.message : String(error);
+          setLoginError(`Avtomatik kirish amalga oshmadi — ${msg}`);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isLoading, isAuthenticated]);
+
   useEffect(() => {
     try {
       const err = new URLSearchParams(window.location.search).get('error');
