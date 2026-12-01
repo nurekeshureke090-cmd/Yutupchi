@@ -200,9 +200,10 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
 
     const timer = setTimeout(() => {
       syncedRef.current = fingerprint;
-      // `geminiKey` — serverdagi umumiy AI kaliti (Gemini yoki Groq bo'lishi mumkin)
+      // `geminiKey` — serverdagi umumiy matn kaliti (Gemini yoki bepul Groq),
+      // `groqKey` — Groq zaxirasi uchun alohida
       settingsApi
-        .update({ secrets: { geminiKey: gemini || groq } as never })
+        .saveAiKeys({ geminiKey: gemini || groq, groqKey: groq })
         .catch(() => {
           // serverga yozilmasa ham UI ishlashda davom etadi (keyingi o'zgarishda qayta urinadi)
           syncedRef.current = '';

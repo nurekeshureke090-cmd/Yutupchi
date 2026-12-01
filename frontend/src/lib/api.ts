@@ -529,9 +529,30 @@ export const settingsApi = {
     theme?: 'dark' | 'light' | 'system';
     workingFolder?: string;
     licenseKey?: string;
-    secrets?: Partial<Record<'youtubeApiKey' | 'openrouterKey' | 'geminiKey' | 'flowKey' | 'veoKey' | 'voiceKey', string>>;
+    secrets?: Partial<
+      Record<'youtubeApiKey' | 'openrouterKey' | 'geminiKey' | 'groqKey' | 'flowKey' | 'veoKey' | 'voiceKey', string>
+    >;
   }): Promise<ServerSettings> {
     return apiFetch<ServerSettings>('/settings', { method: 'PUT', body: JSON.stringify(patch) });
+  },
+
+  /**
+   * Kalitni saqlash (Sozlamalardan). `geminiKey` — serverdagi umumiy matn kaliti:
+   * Gemini bo'lsa Gemini, bo'lmasa bepul Groq ishlatiladi.
+   */
+  async saveAiKeys(keys: {
+    geminiKey?: string;
+    groqKey?: string;
+    youtubeApiKey?: string;
+  }): Promise<ServerSettings> {
+    const secrets: Record<string, string> = {};
+    for (const [k, v] of Object.entries(keys)) {
+      if (typeof v === 'string') secrets[k] = v;
+    }
+    return apiFetch<ServerSettings>('/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ secrets }),
+    });
   },
 
   /** POST /settings/test/youtube — kalitni jonli tekshirish */

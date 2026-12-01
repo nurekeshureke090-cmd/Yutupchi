@@ -45,58 +45,77 @@ async function groqGenerate(
   userPrompt: string,
   options: { temperature?: number; maxOutputTokens?: number; topP?: number } = {},
 ): Promise<GenerateResponse> {
-  let res: Response;
-  try {
-    res = await fetch(GROQ_ENDPOINT, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      authorization: `Bearer ${groqKey()}`,
-    },
-    body: JSON.stringify({
-      model: groqModel(),
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userPrompt },
-      ],
-      temperature: options.temperature ?? 0.7,
-      top_p: options.topP ?? 0.95,
-      max_tokens: options.maxOutputTokens ?? 4096,
-    }),
-    });
-  } catch (err) {
-    throw new Error(
-      `Groq'ga ulanib bo'lmadi (${err instanceof Error ? err.message : String(err)}). ` +
-        "Internet/chegara yoki GROQ_API_KEY ni tekshiring.",
-    );
+  const configured = groqModel();
+  // Model o'chirilgan/boshqa nom bo'lsa avtomatik zaxira modellarga o'tamiz.
+  const models = [...new Set([configured, GROQ_DEFAULT_MODEL, 'llama-3.1-8b-instant'])];
+  let lastError = '';
+
+  for (const model of models) {
+    try {
+      const res = await fetch(GROQ_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${groqKey()}`,
+        },
+        body: JSON.stringify({
+          model,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt },
+          ],
+          temperature: options.temperature ?? 0.7,
+          top_p: options.topP ?? 0.95,
+          max_tokens: options.maxOutputTokens ?? 4096,
+        }),
+      });
+
+      if (!res.ok) {
+        const text = await res.text();
+        lastError = `Groq API ${res.status}: ${text.slice(0, 200)}`;
+        // model yo'q / ruxsat yo'q → keyingi modelni sinab ko'ramiz
+        if (res.status === 400 || res.status === 404 || res.status === 401 || res.status === 403) {
+          logger.warn(`Groq model "${model}" ishlamadi (${res.status}) — keyingisi sinaladi`);
+          continue;
+        }
+        throw new Error(lastError);
+      }
+
+      const json = (await res.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+        usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+      };
+
+      const text = json.choices?.[0]?.message?.content ?? '';
+      if (!text) {
+        lastError = 'Groq bo\'sh javob qaytardi';
+        continue;
+      }
+
+      logger.info('Groq API call successful (fallback)', {
+        model,
+        tokens: json.usage?.total_tokens ?? 0,
+      });
+
+      return {
+        text,
+        usage: {
+          promptTokens: json.usage?.prompt_tokens ?? 0,
+          candidatesTokens: json.usage?.completion_tokens ?? 0,
+          totalTokens: json.usage?.total_tokens ?? 0,
+        },
+      };
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : String(err);
+      if (lastError.includes("Groq'ga ulanib bo'lmadi") || lastError.includes('fetch failed')) {
+        throw new Error(
+          `Groq'ga ulanib bo'lmadi (${lastError}). Internet/chegara yoki GROQ_API_KEY ni tekshiring.`,
+        );
+      }
+    }
   }
 
-  if (!res.ok) {
-    const body = await res.text();
-    throw new Error(`Groq API ${res.status}: ${body.slice(0, 200)}`);
-  }
-
-  const json = (await res.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
-    usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
-  };
-
-  const text = json.choices?.[0]?.message?.content ?? '';
-  if (!text) throw new Error('Groq bo\'sh javob qaytardi');
-
-  logger.info('Groq API call successful (fallback)', {
-    model: groqModel(),
-    tokens: json.usage?.total_tokens ?? 0,
-  });
-
-  return {
-    text,
-    usage: {
-      promptTokens: json.usage?.prompt_tokens ?? 0,
-      candidatesTokens: json.usage?.completion_tokens ?? 0,
-      totalTokens: json.usage?.total_tokens ?? 0,
-    },
-  };
+  throw new Error(`Groq ishlamadi: ${lastError}`);
 }
 
 /** Qaysi provayder ishlatilmoqda (UI/diagnostika uchun) */
