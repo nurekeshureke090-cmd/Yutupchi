@@ -39,13 +39,13 @@ const CONNECTIONS: Array<{
   { key: 'youtubeApiKey', name: 'YouTube Data API v3', desc: 'Kanal tahlili: videolar, statistika, taglar, outlierlar (Google Cloud → YouTube Data API v3 kaliti).' },
   {
     key: 'geminiKey',
-    name: 'Gemini (AI) — rasm + matn',
-    desc: "Ssenariy, tahlil va RASM generatsiyasi. Bepul kalit: aistudio.google.com/apikey (karta talab qilinmaydi). Rasm chizish uchun shu kalit shart.",
+    name: 'Gemini (AI) — ixtiyoriy, sifatliroq',
+    desc: "Kalit qo'shsangiz ssenariy/tahlil/rasm Gemini bilan bajariladi (bepul kvota, karta talab qilinmaydi: aistudio.google.com/apikey). Kalit BO'LMASA HAM ishlaydi — matn Groq/Pollinations, rasm Pollinations (bepul) orqali.",
   },
   {
     key: 'groqKey',
-    name: 'Groq (bepul) — matn zaxirasi',
-    desc: "Gemini kvotasi tugasa yoki umuman bo'lmasa matn vazifalari shu yerda bajariladi. Bepul kalit: console.groq.com/keys. Rasm chizmaydi.",
+    name: 'Groq (bepul) — matn (tez va sifatli)',
+    desc: "Matn vazifalari uchun eng yaxshi bepul variant. Kalit: console.groq.com/keys. Bo'lmasa ham ilova ishlaydi (Pollinations zaxirasi), lekin Groq tezroq va aniqroq.",
   },
   {
     key: 'googleClientId',

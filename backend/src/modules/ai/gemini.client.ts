@@ -1,6 +1,6 @@
 import { logger } from '../../utils/logger.js';
 import { GoogleGenAI } from '@google/genai';
-import { generateImageWithFallback } from '../model-settings/model-settings.core.js';
+import { generateImageFree, generateImageWithFallback } from '../model-settings/model-settings.core.js';
 
 /**
  * Matn (LLM) uchun bepul zaxira: Groq.
@@ -116,6 +116,77 @@ async function groqGenerate(
   }
 
   throw new Error(`Groq ishlamadi: ${lastError}`);
+}
+
+/**
+ * Uchinchi (oxirgi) zaxira: Pollinations matn API — kalitsiz va bepul.
+ * Faqat Gemini ham, Groq ham bo'lmaganda ishlatiladi (sifat pastroq).
+ */
+async function pollinationsText(
+  systemPrompt: string,
+  userPrompt: string,
+  options: { temperature?: number; maxOutputTokens?: number } = {},
+): Promise<GenerateResponse> {
+  if (process.env.FREE_TEXT_FALLBACK === 'false') {
+    throw new Error("Bepul matn zaxirasi o'chirilgan (FREE_TEXT_FALLBACK=false)");
+  }
+
+  let res: Response;
+  try {
+    res = await fetch('https://text.pollinations.ai/openai', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      signal: AbortSignal.timeout(120_000),
+      body: JSON.stringify({
+        model: process.env.FREE_TEXT_MODEL || 'openai',
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        temperature: options.temperature ?? 0.7,
+        max_tokens: options.maxOutputTokens ?? 4096,
+        referrer: 'nurauto',
+      }),
+    });
+  } catch (err) {
+    throw new Error(
+      `Bepul matn xizmatiga ulanib bo'lmadi (${err instanceof Error ? err.message : String(err)})`,
+    );
+  }
+
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    throw new Error(`Bepul matn xizmati ${res.status}: ${body.slice(0, 160)}`);
+  }
+
+  const raw = (await res.text()).trim();
+  let text = raw;
+  try {
+    const json = JSON.parse(raw) as {
+      choices?: Array<{ message?: { content?: string } }>;
+      usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+    };
+    if (json.choices?.[0]?.message?.content) {
+      text = json.choices[0].message.content;
+      logger.info('Pollinations matn (bepul) ishlatildi', {
+        tokens: json.usage?.total_tokens ?? 0,
+      });
+      return {
+        text,
+        usage: {
+          promptTokens: json.usage?.prompt_tokens ?? 0,
+          candidatesTokens: json.usage?.completion_tokens ?? 0,
+          totalTokens: json.usage?.total_tokens ?? 0,
+        },
+      };
+    }
+  } catch {
+    // sof matn javobi — pastda qaytariladi
+  }
+
+  if (!text) throw new Error('Bepul matn xizmati bo\'sh javob qaytardi');
+  logger.info('Pollinations matn (bepul) ishlatildi');
+  return { text };
 }
 
 /** Qaysi provayder ishlatilmoqda (UI/diagnostika uchun) */
@@ -266,17 +337,30 @@ export class GeminiClient {
     } catch (error) {
       const responseTime = Date.now() - startTime;
 
-      // Gemini ishlamasa (kalit yo'q, kvota tugagan) — bepul Groq zaxirasi
+      // Gemini ishlamasa (kalit yo'q, kvota tugagan) — bepul zaxiralar
+      const fallbackOpts = {
+        temperature: (options as GenerateOptions).temperature,
+        maxOutputTokens: (options as GenerateOptions).maxOutputTokens,
+        topP: (options as GenerateOptions).topP,
+      };
+      const reason = error instanceof Error ? error.message.slice(0, 160) : String(error);
+
       if (shouldFallbackToGroq(error)) {
-        logger.warn('Gemini ishlamadi — Groq zaxirasiga o\'tildi', {
-          reason: error instanceof Error ? error.message.slice(0, 160) : String(error),
-          responseTime,
-        });
-        return groqGenerate(systemPrompt, userPrompt, {
-          temperature: (options as GenerateOptions).temperature,
-          maxOutputTokens: (options as GenerateOptions).maxOutputTokens,
-          topP: (options as GenerateOptions).topP,
-        });
+        logger.warn('Gemini ishlamadi — Groq zaxirasiga o\'tildi', { reason, responseTime });
+        try {
+          return await groqGenerate(systemPrompt, userPrompt, fallbackOpts);
+        } catch (groqError) {
+          logger.warn('Groq ham ishlamadi — bepul Pollinations matn zaxirasiga o\'tildi', {
+            reason: groqError instanceof Error ? groqError.message.slice(0, 160) : String(groqError),
+          });
+          return pollinationsText(systemPrompt, userPrompt, fallbackOpts);
+        }
+      }
+
+      // Gemini kaliti umuman yo'q, Groq ham yo'q → kalitsiz bepul matn
+      if (!groqKey() && (reason.includes('GEMINI_API_KEY') || reason.includes('not configured'))) {
+        logger.warn('AI kaliti yo\'q — bepul Pollinations matn zaxirasi ishlatiladi');
+        return pollinationsText(systemPrompt, userPrompt, fallbackOpts);
       }
 
       if (error instanceof Error) {
@@ -337,51 +421,36 @@ export class GeminiClient {
   async generateImage(options: ImageGenerationOptions): Promise<ImageGenerationResponse> {
     const startTime = Date.now();
 
-    try {
-      this.ensureConfigured();
-      // Aktiv model DB'dan o'qiladi; 404 bo'lsa fallback zanjiri avtomatik ishlaydi
-      const result = await generateImageWithFallback(
-        process.env.GEMINI_API_KEY || '',
-        options.prompt,
-      );
-
-      logger.info('Image generated successfully', {
-        model: result.model,
-        responseTime: Date.now() - startTime,
-        mimeType: result.mimeType,
-        size: result.imageData.length,
-      });
-
-      return {
-        imageData: result.imageData,
-        mimeType: result.mimeType,
-      };
-    } catch (error) {
-      const responseTime = Date.now() - startTime;
-
-      // Rasmni Groq chizmaydi — kalit yo'q bo'lsa aniq va tushunarli xabar
-      if (shouldFallbackToGroq(error) || !(process.env.GEMINI_API_KEY ?? '').trim()) {
-        throw new Error(
-          "Rasm generatsiyasi uchun Gemini kaliti kerak (GEMINI_API_KEY). Groq bepul faqat matn yozadi — rasm chizmaydi. " +
-            "Bepul Gemini kalit: aistudio.google.com/apikey",
+    // 1) Gemini kaliti bo'lsa — sifatli model (bepul limit ichida)
+    if ((process.env.GEMINI_API_KEY ?? '').trim()) {
+      try {
+        const result = await generateImageWithFallback(
+          process.env.GEMINI_API_KEY || '',
+          options.prompt,
         );
-      }
 
-      if (error instanceof Error) {
-        logger.error('Image generation error:', {
-          error: error.message,
-          stack: error.stack,
-          responseTime,
+        logger.info('Image generated successfully', {
+          model: result.model,
+          responseTime: Date.now() - startTime,
+          mimeType: result.mimeType,
+          size: result.imageData.length,
         });
-        throw error;
-      }
 
-      logger.error('Unknown image generation error:', {
-        error,
-        responseTime,
-      });
-      throw new Error('Unknown error occurred while generating image');
+        return { imageData: result.imageData, mimeType: result.mimeType };
+      } catch (error) {
+        logger.warn('Gemini rasm ishlamadi — bepul Pollinations zaxirasiga o\'tildi', {
+          reason: error instanceof Error ? error.message.slice(0, 160) : String(error),
+        });
+      }
     }
+
+    // 2) Kalitsiz/bepul zaxira — billing talab qilinmaydi
+    const free = await generateImageFree(options.prompt, options.aspectRatio);
+    logger.info('Image generated with free provider', {
+      model: free.model,
+      responseTime: Date.now() - startTime,
+    });
+    return { imageData: free.imageData, mimeType: free.mimeType };
   }
 
   async generateMultipleImages(

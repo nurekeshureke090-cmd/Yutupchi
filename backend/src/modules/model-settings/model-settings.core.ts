@@ -47,6 +47,89 @@ export function isModelUnavailableError(error: unknown): boolean {
 }
 
 /**
+ * BEPUL rasm generatsiyasi — API kaliti ham, billing ham kerak emas.
+ *
+ * Pollinations (image.pollinations.ai) Flux modelini ochiq URL orqali beradi:
+ *   GET https://image.pollinations.ai/prompt/{prompt}?width=..&height=..&seed=..&model=flux
+ *
+ * Cheklovlar: anonim so'rovlar ~15 soniyada 1 ta, suv belgisi bo'lishi mumkin.
+ * Gemini kaliti bo'lsa u ustuvor (sifatliroq), bu esa zaxira — ya'ni ilova
+ * hech qachon "kalit yo'q" deb to'xtab qolmaydi.
+ */
+const POLLINATIONS_BASE = 'https://image.pollinations.ai/prompt';
+
+function imageSizeFromAspect(aspect?: string): { width: number; height: number } {
+  switch (aspect) {
+    case '16:9':
+      return { width: 1280, height: 720 };
+    case '9:16':
+      return { width: 720, height: 1280 };
+    case '4:3':
+      return { width: 1024, height: 768 };
+    case '3:4':
+      return { width: 768, height: 1024 };
+    default:
+      return { width: 1024, height: 1024 };
+  }
+}
+
+export async function generateImageFree(
+  prompt: string,
+  aspectRatio?: string,
+): Promise<{ imageData: string; mimeType: string; model: string }> {
+  const { width, height } = imageSizeFromAspect(aspectRatio);
+  const seed = Math.floor(Math.random() * 1_000_000);
+  const params = new URLSearchParams({
+    width: String(width),
+    height: String(height),
+    seed: String(seed),
+    model: process.env.FREE_IMAGE_MODEL || 'flux',
+    nologo: 'true',
+    referrer: 'nurauto',
+  });
+  const url = `${POLLINATIONS_BASE}/${encodeURIComponent(prompt.slice(0, 900))}?${params.toString()}`;
+
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      // rasm generatsiyasi sekin bo'lishi mumkin
+      signal: AbortSignal.timeout(90_000),
+      headers: { accept: 'image/*' },
+    });
+  } catch (err) {
+    throw new Error(
+      `Bepul rasm xizmatiga ulanib bo'lmadi (${err instanceof Error ? err.message : String(err)})`,
+    );
+  }
+
+  if (!res.ok) {
+    throw new Error(`Bepul rasm xizmati ${res.status} qaytardi`);
+  }
+
+  const mimeType = res.headers.get('content-type')?.split(';')[0] || 'image/jpeg';
+  if (!mimeType.startsWith('image/')) {
+    throw new Error(`Bepul rasm xizmati rasm o'rniga "${mimeType}" qaytardi`);
+  }
+
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.byteLength < 1000) {
+    throw new Error('Bepul rasm xizmati bo\'sh javob qaytardi');
+  }
+
+  logger.info('Bepul rasm generatsiyasi (Pollinations)', {
+    model: params.get('model'),
+    size: `${width}x${height}`,
+    bytes: buf.byteLength,
+  });
+
+  return {
+    imageData: `data:${mimeType};base64,${buf.toString('base64')}`,
+    mimeType,
+    model: `pollinations/${params.get('model')}`,
+  };
+}
+
+/**
  * Rasm generatsiya qilish — aktiv modeldan boshlab, 404 bo'lsa zanjir bo'ylab
  * keyingi modelga avtomatik o'tadi. Qaytaradi: rasm + qaysi model ishlatilgani.
  */

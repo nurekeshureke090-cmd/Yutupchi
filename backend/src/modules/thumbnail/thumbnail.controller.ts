@@ -54,13 +54,9 @@ export class ThumbnailController {
         return;
       }
 
+      // Matn (Groq — bepul), rasm (Pollinations — bepul). Gemini bo'lsa sifatliroq.
       if (!process.env.GEMINI_API_KEY && !process.env.GROQ_API_KEY) {
-        logger.error('GEMINI_API_KEY is not configured');
-        res.status(500).json({
-          success: false,
-          message: "AI kaliti yo'q: GEMINI_API_KEY (aistudio.google.com/apikey) yoki bepul GROQ_API_KEY (console.groq.com/keys) qo'shing.",
-        });
-        return;
+        logger.warn('AI kaliti yo\'q — bepul zaxira rejimida davom etiladi');
       }
 
       const result = await thumbnailService.generateThumbnail({
