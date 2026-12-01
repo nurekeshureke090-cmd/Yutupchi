@@ -1,0 +1,538 @@
+/**
+ * flow.google.com ichida ishlaydigan content script (v1.3.0).
+ *
+ * Bosh sahifadagi "+ Новый проект" ("+ New project") tugmasini avtomatik
+ * bosadi, barcha promptlarni bitta xabarda ("20 tasini birdaniga generatsiya qil va davom et")
+ * yuboradi, limitdan so'ng "Next (8 tadan davom et)" yuboradi va rasmlarni qaytaradi.
+ */
+
+(() => {
+  'use strict';
+
+  const {
+    FLOW_SELECTORS,
+    FLOW_CONFIG,
+    QUESTION_PHRASES,
+    NEW_PROJECT_PHRASES,
+    SUBMIT_BUTTON_PHRASES,
+  } = window.__nurautoFlow;
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  function isVisible(el) {
+    if (!el) return false;
+    const rect = el.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return false;
+    const style = getComputedStyle(el);
+    return style.visibility !== 'hidden' && style.display !== 'none' && style.opacity !== '0';
+  }
+
+  function findOne(group) {
+    for (const sel of FLOW_SELECTORS[group] || []) {
+      try {
+        const list = document.querySelectorAll(sel);
+        for (const el of list) {
+          if (isVisible(el)) return el;
+        }
+      } catch {}
+    }
+    return null;
+  }
+
+  function simulateClick(el) {
+    if (!el) return false;
+    try {
+      el.scrollIntoView({ block: 'center', behavior: 'instant' });
+    } catch {}
+    const rect = el.getBoundingClientRect();
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    const eventInit = {
+      bubbles: true,
+      cancelable: true,
+      view: window,
+      clientX: x,
+      clientY: y,
+    };
+    el.dispatchEvent(new PointerEvent('pointerdown', eventInit));
+    el.dispatchEvent(new MouseEvent('mousedown', eventInit));
+    el.dispatchEvent(new PointerEvent('pointerup', eventInit));
+    el.dispatchEvent(new MouseEvent('mouseup', eventInit));
+    el.click();
+    return true;
+  }
+
+  function findNewProjectButton() {
+    const bySelector = findOne('newProjectButton');
+    if (bySelector) return bySelector;
+
+    const candidates = document.querySelectorAll('button, a, [role="button"]');
+    for (const el of candidates) {
+      if (!isVisible(el)) continue;
+      const text = (el.innerText || el.textContent || '').trim().toLowerCase();
+      const aria = (el.getAttribute('aria-label') || '').trim().toLowerCase();
+      const combined = `${text} ${aria}`.trim();
+      if (!combined || combined.length > 80) continue;
+
+      if (NEW_PROJECT_PHRASES.some((p) => combined.includes(p.toLowerCase()))) {
+        return el;
+      }
+    }
+    return null;
+  }
+
+  async function ensureProjectWorkspace(timeoutMs = 20000) {
+    const existingInput = findOne('promptInput');
+    if (existingInput) {
+      return { ok: true, input: existingInput, clickedNewProject: false };
+    }
+
+    const deadline = Date.now() + timeoutMs;
+    let clicked = false;
+
+    while (Date.now() < deadline) {
+      const input = findOne('promptInput');
+      if (input) {
+        return { ok: true, input, clickedNewProject: clicked };
+      }
+
+      if (!clicked) {
+        const newProjBtn = findNewProjectButton();
+        if (newProjBtn) {
+          simulateClick(newProjBtn);
+          clicked = true;
+          await sleep(1800);
+          continue;
+        }
+      } else {
+        const retryBtn = findNewProjectButton();
+        if (retryBtn && !findOne('promptInput')) {
+          simulateClick(retryBtn);
+          await sleep(1800);
+          continue;
+        }
+      }
+
+      await sleep(500);
+    }
+
+    const finalInput = findOne('promptInput');
+    return {
+      ok: Boolean(finalInput),
+      input: finalInput,
+      clickedNewProject: clicked,
+    };
+  }
+
+  /**
+   * Ko'rinadigan matni berilgan satrlardan birini o'z ichiga olgan element.
+   *
+   * Ibora tartibi ustun: avval BIRINCHI ibora butun sahifadan qidiriladi,
+   * topilmasagina keyingisiga o'tiladi. Aks holda "Nano Banana Lite"
+   * so'ralganda DOM'da oldinroq turgan "Nano Banana" tanlanib qolardi —
+   * ya'ni kredit yemaydigani o'rniga kredit yeydigani.
+   */
+  function findByText(selectorGroup, phrases) {
+    const wanted = phrases.map((p) => p.toLowerCase());
+    const candidates = [];
+
+    for (const sel of FLOW_SELECTORS[selectorGroup] || []) {
+      let nodes;
+      try {
+        nodes = document.querySelectorAll(sel);
+      } catch {
+        continue;
+      }
+      for (const el of nodes) {
+        if (!isVisible(el)) continue;
+        const text = (el.innerText || el.textContent || '').trim().toLowerCase();
+        if (!text || text.length > 120) continue;
+        candidates.push({ el, text });
+      }
+    }
+
+    for (const phrase of wanted) {
+      // Aniq mos kelgani avval, keyin ichida saqlagani
+      const exact = candidates.find((c) => c.text === phrase);
+      if (exact) return { el: exact.el, text: exact.text, phrase };
+
+      const partial = candidates.find((c) => c.text.includes(phrase));
+      if (partial) return { el: partial.el, text: partial.text, phrase };
+    }
+
+    return { el: null, seen: candidates.map((c) => c.text) };
+  }
+
+  /**
+   * Generatsiya sozlamalarini qo'yish: model va bir promptdan nechta rasm.
+   *
+   * Flow'da model tanlovi kreditga ta'sir qiladi — "Nano Banana Lite"
+   * kredit yemaydi, shuning uchun uzoq generatsiyalar uchun shu kerak.
+   *
+   * Sozlash bo'lmasa generatsiya baribir davom etadi: faqat ogohlantirish
+   * yuboriladi, chunki interfeys o'zgargan bo'lishi mumkin.
+   */
+  async function configureFlow(cfg) {
+    const want = cfg || FLOW_CONFIG;
+    const report = { model: null, outputs: null, notes: [] };
+
+    // ── Model ──
+    // Avval sozlamalar panelini ochamiz (ochilmasa ham variantlar
+    // sahifada turgan bo'lishi mumkin)
+    const settings = findOne('settingsButton');
+    if (settings) {
+      simulateClick(settings);
+      await sleep(900);
+    } else {
+      report.notes.push('sozlamalar tugmasi topilmadi');
+    }
+
+    const model = findByText('menuOption', want.modelMatch);
+    if (model.el) {
+      simulateClick(model.el);
+      report.model = model.text;
+      await sleep(700);
+    } else {
+      report.notes.push(
+        `model "${want.modelMatch[0]}" topilmadi` +
+        (model.seen?.length ? ` (ko'ringanlari: ${model.seen.slice(0, 6).join(' | ')})` : '')
+      );
+    }
+
+    // ── Bir promptdan nechta rasm ──
+    const outputs = findOne('outputsControl');
+    if (outputs) {
+      const target = String(want.outputsPerPrompt);
+      try {
+        if (outputs.tagName === 'SELECT') {
+          const opt = [...outputs.options].find((o) => o.value === target || o.text.trim() === target);
+          if (opt) {
+            outputs.value = opt.value;
+            outputs.dispatchEvent(new Event('change', { bubbles: true }));
+            report.outputs = target;
+          } else {
+            report.notes.push(`${target} varianti ro'yxatda yo'q`);
+          }
+        } else {
+          setInputValue(outputs, target);
+          report.outputs = target;
+        }
+      } catch (err) {
+        report.notes.push(`chiqish soni qo'yilmadi: ${err?.message || err}`);
+      }
+      await sleep(400);
+    } else {
+      report.notes.push('chiqish soni boshqaruvi topilmadi');
+    }
+
+    // Panelni yopamiz — prompt maydonini to'smasin
+    try {
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    } catch {}
+    await sleep(300);
+
+    console.log('[NurAuto] Flow sozlandi:', report);
+    return report;
+  }
+
+  /**
+   * Flow oxirgi javobida tasdiq so'raganmi?
+   *
+   * Limit tugaganda Flow o'zi "8 tadan davom etaymi?" deb so'raydi va
+   * javob kutib to'xtaydi. Buni tanimasak, kengaytma "continue" yuborib
+   * savolni javobsiz qoldirardi va generatsiya o'sha yerda qotib qolardi.
+   *
+   * Sahifaning oxirgi 2000 belgisiga qaraymiz — suhbatning eng pastki,
+   * ya'ni eng yangi qismi.
+   */
+  function detectQuestion() {
+    const body = (document.body?.innerText || '');
+    const tail = body.slice(-2000).toLowerCase();
+
+    for (const phrase of QUESTION_PHRASES) {
+      const idx = tail.lastIndexOf(phrase.toLowerCase());
+      if (idx >= 0) {
+        // Atrofidagi matnni ham qaytaramiz — logda ko'rinsin
+        const around = tail.slice(Math.max(0, idx - 80), idx + 160).replace(/\s+/g, ' ').trim();
+        return { asking: true, phrase, context: around };
+      }
+    }
+    return { asking: false };
+  }
+
+  function isFlowGenerating() {
+    const buttons = document.querySelectorAll('button, [role="button"]');
+    for (const btn of buttons) {
+      if (!isVisible(btn)) continue;
+      const txt = (
+        (btn.innerText || btn.textContent || '') +
+        ' ' +
+        (btn.getAttribute('aria-label') || '') +
+        ' ' +
+        (btn.getAttribute('title') || '')
+      )
+        .trim()
+        .toLowerCase();
+      if (
+        txt === 'остановить' ||
+        txt.includes('остановить') ||
+        txt === 'stop' ||
+        txt.includes('stop generating')
+      ) {
+        return true;
+      }
+    }
+
+    const allSpans = document.querySelectorAll('span, div');
+    for (const el of allSpans) {
+      if (el.children.length > 0) continue;
+      const t = (el.textContent || '').trim();
+      if (/^\d{1,2}\s*%$/.test(t) && isVisible(el)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function setInputValue(el, text) {
+    el.focus();
+
+    if (el.isContentEditable || el.getAttribute('contenteditable') === 'true') {
+      el.textContent = '';
+      el.dispatchEvent(new InputEvent('input', { bubbles: true }));
+
+      try {
+        const sel = window.getSelection();
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        sel.removeAllRanges();
+        sel.addRange(range);
+        document.execCommand('insertText', false, text);
+      } catch {
+        el.textContent = text;
+      }
+
+      if ((el.textContent || '').trim() !== text.trim()) {
+        el.textContent = text;
+      }
+
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, data: text, inputType: 'insertText' }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return;
+    }
+
+    const proto = el instanceof HTMLTextAreaElement
+      ? HTMLTextAreaElement.prototype
+      : HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+    if (setter) setter.call(el, text);
+    else el.value = text;
+
+    el.dispatchEvent(new InputEvent('input', { bubbles: true, data: text, inputType: 'insertText' }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  function findSubmitButton(inputEl) {
+    if (isFlowGenerating()) return null;
+
+    const forbidden = [
+      'остановить',
+      'stop',
+      'cancel',
+      'отмена',
+      'новый проект',
+      'new project',
+      'корзина',
+      'свернуть',
+      'add',
+      'добавить',
+      'прикрепить',
+    ];
+
+    if (inputEl) {
+      const inputRect = inputEl.getBoundingClientRect();
+      let parent = inputEl.parentElement;
+      for (let depth = 0; depth < 5 && parent; depth++) {
+        const localButtons = Array.from(
+          parent.querySelectorAll('button:not([disabled]), [role="button"]:not([aria-disabled="true"])')
+        ).filter((btn) => {
+          if (!isVisible(btn)) return false;
+          const label = (
+            (btn.innerText || btn.textContent || '') +
+            ' ' +
+            (btn.getAttribute('aria-label') || '') +
+            ' ' +
+            (btn.getAttribute('title') || '')
+          )
+            .trim()
+            .toLowerCase();
+          if (label === '+') return false;
+          if (forbidden.some((f) => label.includes(f))) return false;
+          const r = btn.getBoundingClientRect();
+          if (r.left < inputRect.left + 48 && label.length <= 2) return false;
+          return true;
+        });
+
+        if (localButtons.length > 0) {
+          localButtons.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
+          return localButtons[localButtons.length - 1];
+        }
+        parent = parent.parentElement;
+      }
+    }
+
+    const buttons = document.querySelectorAll('button:not([disabled]), [role="button"]:not([aria-disabled="true"])');
+    for (const btn of buttons) {
+      if (!isVisible(btn)) continue;
+      const text = (btn.innerText || btn.textContent || '').trim().toLowerCase();
+      const aria = (btn.getAttribute('aria-label') || '').trim().toLowerCase();
+      const title = (btn.getAttribute('title') || '').trim().toLowerCase();
+      const combined = `${text} ${aria} ${title}`.trim();
+      if (forbidden.some((f) => combined.includes(f))) continue;
+
+      if (SUBMIT_BUTTON_PHRASES.some((p) => combined.includes(p.toLowerCase()))) {
+        return btn;
+      }
+    }
+
+    return null;
+  }
+
+  function getGeneratedImageUrls() {
+    const urls = [];
+    const imgs = document.querySelectorAll('img[src]');
+    for (const img of imgs) {
+      const src = img.currentSrc || img.src || img.getAttribute('src');
+      if (!src || src.startsWith('data:image/svg')) continue;
+      const rect = img.getBoundingClientRect();
+      const w = img.naturalWidth || rect.width;
+      const h = img.naturalHeight || rect.height;
+      if (w >= 180 && h >= 100 && !urls.includes(src)) {
+        urls.push(src);
+      }
+    }
+    return urls;
+  }
+
+  async function fetchAsBase64(src) {
+    const res = await fetch(src, { credentials: 'include' });
+    if (!res.ok) throw new Error(`Media yuklanmadi: HTTP ${res.status}`);
+
+    const blob = await res.blob();
+    const buf = await blob.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+
+    let binary = '';
+    const CHUNK = 0x8000;
+    for (let i = 0; i < bytes.length; i += CHUNK) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK));
+    }
+
+    return {
+      base64: btoa(binary),
+      mimeType: blob.type || 'image/png',
+      size: blob.size,
+    };
+  }
+
+  /** Sozlash har loyihada bir marta bajariladi */
+  let configuredWorkspace = null;
+
+  async function sendChatPrompt(text, cfg) {
+    const ensured = await ensureProjectWorkspace(20000);
+    const input = ensured.input;
+    if (!input) {
+      return { ok: false, error: 'Prompt maydoni topilmadi' };
+    }
+
+    // Yangi loyiha ochilgan bo'lsa model va chiqish sonini qayta qo'yamiz
+    const mark = location.pathname + location.search;
+    if (configuredWorkspace !== mark) {
+      configuredWorkspace = mark;
+      try {
+        await configureFlow(cfg);
+      } catch (err) {
+        console.warn('[NurAuto] Flow sozlanmadi:', err?.message || err);
+      }
+    }
+    if (isFlowGenerating()) {
+      return { ok: false, busy: true, error: 'Flow band' };
+    }
+
+    setInputValue(input, text);
+    await sleep(600);
+
+    if (isFlowGenerating()) {
+      return { ok: false, busy: true, error: 'Flow band' };
+    }
+
+    const btn = findSubmitButton(input);
+    if (btn) {
+      simulateClick(btn);
+    } else {
+      input.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true,
+      }));
+    }
+
+    return { ok: true, urls: getGeneratedImageUrls() };
+  }
+
+  chrome.runtime.onMessage.addListener((msg, _sender, respond) => {
+    if (msg?.type === 'FLOW_PING') {
+      respond({
+        ok: true,
+        ready: Boolean(findOne('promptInput') || findNewProjectButton()),
+        hasInput: Boolean(findOne('promptInput')),
+        hasNewProjectBtn: Boolean(findNewProjectButton()),
+        generating: isFlowGenerating(),
+        url: location.href,
+      });
+      return false;
+    }
+
+    if (msg?.type === 'FLOW_ENSURE_PROJECT') {
+      ensureProjectWorkspace(msg.timeoutMs || 20000)
+        .then((res) => respond({ ok: res.ok, clickedNewProject: res.clickedNewProject, url: location.href }))
+        .catch((err) => respond({ ok: false, error: err?.message || String(err) }));
+      return true;
+    }
+
+    if (msg?.type === 'FLOW_SNAPSHOT_URLS') {
+      respond({
+        ok: true,
+        urls: getGeneratedImageUrls(),
+        generating: isFlowGenerating(),
+        question: detectQuestion(),
+      });
+      return false;
+    }
+
+    if (msg?.type === 'FLOW_SEND_TEXT') {
+      sendChatPrompt(msg.text, msg.flowConfig)
+        .then(respond)
+        .catch((err) => respond({ ok: false, error: err?.message || String(err) }));
+      return true;
+    }
+
+    // Sozlamalarni qo'lda qayta qo'yish (popup'dan tekshirish uchun)
+    if (msg?.type === 'FLOW_CONFIGURE') {
+      configuredWorkspace = null;
+      configureFlow(msg.flowConfig)
+        .then((report) => respond({ ok: true, report }))
+        .catch((err) => respond({ ok: false, error: err?.message || String(err) }));
+      return true;
+    }
+
+    if (msg?.type === 'FLOW_FETCH_IMAGE') {
+      fetchAsBase64(msg.src)
+        .then((data) => respond({ ok: true, ...data }))
+        .catch((err) => respond({ ok: false, error: err?.message || String(err) }));
+      return true;
+    }
+
+    return false;
+  });
+
+  console.log('[NurAuto] Flow agent v1.3.0 yuklandi:', location.href);
+})();
