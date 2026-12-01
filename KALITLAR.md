@@ -49,3 +49,49 @@ Tartib bilan:
 ```
 
 `imageFree: true` — rasm kalitsiz ham ishlaydi.
+
+## "Cheksiz kalit beradigan" GitHub loyihalari — rostini
+
+Instagram/Telegram'da ko'rsatiladigan "Gemini kalit generatori", "free API key leech",
+"quota bypass", "key rotator" loyihalari **yangi kalit yaratmaydi**. Ular odatda:
+
+1. **Ochiq (public) kalitlarni** yig'ib beradi — ular bir necha soatda o'chiriladi
+   yoki limitga tushadi;
+2. **Boshqalarning kalitlarini** ishlatadi (o'g'irlik) — Google shartlarini buzadi;
+3. **Kvotani aylanib o'tishga** urinadi — hisob bloklanadi.
+
+Natija: ishlagandek ko'rinadi, keyin butun ilova to'xtaydi va hisobingiz bloklanadi.
+**Bunday loyihalarni ishlatmang.**
+
+### Haqiqiy va xavfsiz yechim (kodga qo'shildi)
+
+**Bir nechta O'Z kalitingizni navbat bilan ishlatish (key pool):**
+
+```
+GEMINI_API_KEYS=AIza...1,AIza...2,AIza...3
+```
+
+yoki Sozlamalar → Ulanishlar → Gemini maydoniga vergul bilan:
+`AIza...1,AIza...2,AIza...3`
+
+Kvota tugagan kalit avtomatik chetga o'tadi va keyingisi ishlatiladi → amalda
+**3 kalit = ~3x kunlik limit**. Diqqat: bu ham cheksiz emas, lekin qonuniy va barqaror.
+
+### Yana bir bepul yo'l: `FREE_AI_URL` (istalgan OpenAI-mos xizmat)
+
+Bitta env bilan ko'p bepul provayder ishlaydi (OpenRouter, Cerebras, Mistral, GitHub Models):
+
+```
+FREE_AI_URL=https://openrouter.ai/api/v1
+FREE_AI_KEY=sk-or-v1-...
+FREE_AI_MODEL=meta-llama/llama-3.3-70b-instruct:free
+```
+
+### To'liq zanjir (avtomatik)
+
+1. Gemini (kalitlar hovuzi, navbat bilan)
+2. Groq (bepul)
+3. `FREE_AI_URL` (agar sozlangan bo'lsa)
+4. Pollinations (kalitsiz, oxirgi zaxira)
+
+Shu sababli ilova hech qachon "kalit yo'q" deb to'xtamaydi.

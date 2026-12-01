@@ -20,7 +20,7 @@ import { createJobsRouter } from "./modules/jobs/jobs.routes.js";
 import { AudioService } from "./modules/audio/audio.service.js";
 import { ImageService } from "./modules/image/image.service.js";
 import { VideoService } from "./modules/video/video.service.js";
-import { GeminiClient } from "./modules/ai/gemini.client.js";
+import { GeminiClient, aiProviders } from "./modules/ai/gemini.client.js";
 import { errorHandler, notFoundHandler } from "./middlewares/errorHandler.js";
 import { setupSwagger } from "./swagger/swagger.js";
 import { logger } from "./utils/logger.js";
@@ -157,6 +157,8 @@ export function createApp(): Express {
         googleOAuth: has("GOOGLE_CLIENT_ID") && has("GOOGLE_CLIENT_SECRET"),
         googleClientId: has("GOOGLE_CLIENT_ID"),
         gemini: has("GEMINI_API_KEY"),
+        geminiKeys: aiProviders().geminiKeys,
+        freeAiUrl: has("FREE_AI_URL"),
         aiText: has("GEMINI_API_KEY") || has("GROQ_API_KEY") || process.env.FREE_TEXT_FALLBACK !== "false",
         imageFree: true,
         groq: has("GROQ_API_KEY"),

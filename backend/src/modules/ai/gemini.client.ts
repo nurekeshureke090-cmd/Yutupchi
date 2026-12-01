@@ -119,6 +119,118 @@ async function groqGenerate(
 }
 
 /**
+ * KALITLAR HOVUZI (key pool) — bir nechta bepul kalitni navbat bilan ishlatadi.
+ *
+ * Nega kerak: har bepul kalitning kunlik kvotasi bor. 5 ta bepul Google hisobidan
+ * olingan kalit = ~5x kunlik limit. Bu "yangi kalit yaratadigan" sehrli vosita EMAS —
+ * shunchaki bir nechta HAQIQIY kalitni navbat bilan ishlatish (round-robin).
+ *
+ * Kalitlar `GEMINI_API_KEYS` ga vergul bilan yoziladi:
+ *   GEMINI_API_KEYS=AIza...,AIza...,AIza...
+ * Yoki bitta qatorda Sozlamalar → Ulanishlar → Gemini maydoniga vergul bilan.
+ *
+ * MUHIM: kalitlarni avtomatik generatsiya qiluvchi GitHub loyihalari (kvota aylanib
+ * o'tadigan "key rotator", "leech" skriptlari) — bu Google shartlarini buzadi,
+ * hisob bloklanadi va foyda bermaydi. Bu yerda faqat O'ZINGIZ yaratgan kalitlar.
+ */
+const keyPool: string[] = [];
+let keyCursor = 0;
+
+/** Hovuzni yangilash (env + foydalanuvchi kalitidan) */
+export function refreshKeyPool(userKey?: string | null): string[] {
+  const raw = [process.env.GEMINI_API_KEYS ?? '', process.env.GEMINI_API_KEY ?? '', userKey ?? '']
+    .join(',')
+    .split(/[,\s]+/)
+    .map((k) => k.trim())
+    .filter((k) => k.length > 10);
+
+  const unique = [...new Set(raw)];
+  keyPool.length = 0;
+  keyPool.push(...unique);
+  return unique;
+}
+
+/** Navbatdagi kalit (round-robin) — kvota tugagan kalit keyingisiga o'tadi */
+function nextKey(): string | null {
+  if (keyPool.length === 0) refreshKeyPool();
+  if (keyPool.length === 0) return null;
+  const key = keyPool[keyCursor % keyPool.length]!;
+  keyCursor = (keyCursor + 1) % keyPool.length;
+  return key;
+}
+
+/** Hovuzdagi kalitlar soni (diagnostika uchun) */
+export function keyPoolSize(): number {
+  if (keyPool.length === 0) refreshKeyPool();
+  return keyPool.length;
+}
+
+/**
+ * Bepul matn/rasm zaxirasi — ko'p provayderli OPENAI-mos API.
+ *
+ * Bitta `FREE_AI_URL` + `FREE_AI_KEY` bilan istalgan OpenAI-mos bepul xizmat
+ * ishlaydi: OpenRouter (`https://openrouter.ai/api/v1`), Groq, Cerebras,
+ * Mistral, Together, GitHub Models va h.k.
+ */
+async function freeOpenAiChat(
+  systemPrompt: string,
+  userPrompt: string,
+  options: { temperature?: number; maxOutputTokens?: number; topP?: number } = {},
+): Promise<GenerateResponse | null> {
+  const base = (process.env.FREE_AI_URL ?? '').trim().replace(/\/$/, '');
+  const key = (process.env.FREE_AI_KEY ?? '').trim();
+  if (!base || !key) return null;
+
+  let res: Response;
+  try {
+    res = await fetch(`${base}/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
+      signal: AbortSignal.timeout(120_000),
+      body: JSON.stringify({
+        model: process.env.FREE_AI_MODEL || 'meta-llama/llama-3.3-70b-instruct:free',
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        temperature: options.temperature ?? 0.7,
+        max_tokens: options.maxOutputTokens ?? 4096,
+      }),
+    });
+  } catch (err) {
+    throw new Error(
+      `Bepul AI manziliga ulanib bo'lmadi (${err instanceof Error ? err.message : String(err)})`,
+    );
+  }
+
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    throw new Error(`Bepul AI xizmati ${res.status}: ${body.slice(0, 160)}`);
+  }
+
+  const json = (await res.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+    usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+  };
+  const text = json.choices?.[0]?.message?.content ?? '';
+  if (!text) throw new Error('Bepul AI xizmati bo\'sh javob qaytardi');
+
+  logger.info('Bepul AI (OpenAI-mos) ishlatildi', {
+    model: process.env.FREE_AI_MODEL,
+    tokens: json.usage?.total_tokens ?? 0,
+  });
+
+  return {
+    text,
+    usage: {
+      promptTokens: json.usage?.prompt_tokens ?? 0,
+      candidatesTokens: json.usage?.completion_tokens ?? 0,
+      totalTokens: json.usage?.total_tokens ?? 0,
+    },
+  };
+}
+
+/**
  * Uchinchi (oxirgi) zaxira: Pollinations matn API — kalitsiz va bepul.
  * Faqat Gemini ham, Groq ham bo'lmaganda ishlatiladi (sifat pastroq).
  */
@@ -190,11 +302,19 @@ async function pollinationsText(
 }
 
 /** Qaysi provayder ishlatilmoqda (UI/diagnostika uchun) */
-export function aiProviders(): { gemini: boolean; groq: boolean; groqModel: string } {
+export function aiProviders(): {
+  gemini: boolean;
+  geminiKeys: number;
+  groq: boolean;
+  groqModel: string;
+  freeAiUrl: boolean;
+} {
   return {
     gemini: Boolean((process.env.GEMINI_API_KEY ?? '').trim()),
+    geminiKeys: keyPoolSize(),
     groq: Boolean(groqKey()),
     groqModel: groqModel(),
+    freeAiUrl: Boolean((process.env.FREE_AI_URL ?? '').trim()),
   };
 }
 
@@ -337,7 +457,7 @@ export class GeminiClient {
     } catch (error) {
       const responseTime = Date.now() - startTime;
 
-      // Gemini ishlamasa (kalit yo'q, kvota tugagan) — bepul zaxiralar
+      // Gemini ishlamasa (kalit yo'q, kvota tugagan) — kalitlar hovuzi va bepul zaxiralar
       const fallbackOpts = {
         temperature: (options as GenerateOptions).temperature,
         maxOutputTokens: (options as GenerateOptions).maxOutputTokens,
@@ -345,21 +465,48 @@ export class GeminiClient {
       };
       const reason = error instanceof Error ? error.message.slice(0, 160) : String(error);
 
+      // 1) Hovuzda boshqa Gemini kaliti bo'lsa — o'sha bilan qayta urinamiz
+      //    (kunlik kvota tugagan kalit keyingisiga o'tadi)
+      const pool = refreshKeyPool();
+      if (pool.length > 1 || (pool.length === 1 && !this.configured)) {
+        for (let attempt = 0; attempt < Math.min(pool.length, 4); attempt += 1) {
+          const key = nextKey();
+          if (!key) break;
+          try {
+            logger.info(`Gemini kliti #${keyCursor}/${pool.length} bilan qayta urinish`);
+            const retry = new GeminiClient({ apiKey: key, model: this.model });
+            return await retry.generate(systemPrompt, userPrompt, options);
+          } catch {
+            // keyingi kalit
+          }
+        }
+      }
+
+      // 2) Groq (bepul, tez)
       if (shouldFallbackToGroq(error)) {
         logger.warn('Gemini ishlamadi — Groq zaxirasiga o\'tildi', { reason, responseTime });
         try {
           return await groqGenerate(systemPrompt, userPrompt, fallbackOpts);
         } catch (groqError) {
-          logger.warn('Groq ham ishlamadi — bepul Pollinations matn zaxirasiga o\'tildi', {
+          logger.warn('Groq ham ishlamadi — keyingi bepul zaxira sinaladi', {
             reason: groqError instanceof Error ? groqError.message.slice(0, 160) : String(groqError),
           });
-          return pollinationsText(systemPrompt, userPrompt, fallbackOpts);
         }
       }
 
-      // Gemini kaliti umuman yo'q, Groq ham yo'q → kalitsiz bepul matn
-      if (!groqKey() && (reason.includes('GEMINI_API_KEY') || reason.includes('not configured'))) {
-        logger.warn('AI kaliti yo\'q — bepul Pollinations matn zaxirasi ishlatiladi');
+      // 3) FREE_AI_URL (OpenRouter/Cerebras/Mistral/GitHub Models … — OpenAI-mos)
+      try {
+        const free = await freeOpenAiChat(systemPrompt, userPrompt, fallbackOpts);
+        if (free) return free;
+      } catch (freeError) {
+        logger.warn('FREE_AI_URL zaxirasi ishlamadi', {
+          reason: freeError instanceof Error ? freeError.message.slice(0, 160) : String(freeError),
+        });
+      }
+
+      // 4) Oxirgi zaxira: Pollinations (kalitsiz)
+      if (reason.includes('GEMINI_API_KEY') || reason.includes('not configured') || shouldFallbackToGroq(error)) {
+        logger.warn('Bepul Pollinations matn zaxirasi ishlatiladi');
         return pollinationsText(systemPrompt, userPrompt, fallbackOpts);
       }
 
