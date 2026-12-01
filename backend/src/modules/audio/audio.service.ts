@@ -12,7 +12,7 @@ import {
 } from './audio.types.js';
 
 const AUDIO_DIR = path.join(process.cwd(), 'storage', 'audio');
-const MAX_CHUNK_LENGTH = 1500;
+const MAX_CHUNK_LENGTH = 2000;
 
 export class AudioService {
   private splitText(text: string, maxLength: number = MAX_CHUNK_LENGTH): string[] {
@@ -186,7 +186,7 @@ export class AudioService {
     voice: string,
     options: { rate?: string; volume?: string; pitch?: string },
     chunkNumber: number,
-    retries: number = 2
+    retries: number = 3
   ): Promise<Buffer> {
     let lastError: unknown;
 
