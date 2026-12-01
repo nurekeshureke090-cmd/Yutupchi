@@ -95,3 +95,37 @@ FREE_AI_MODEL=meta-llama/llama-3.3-70b-instruct:free
 4. Pollinations (kalitsiz, oxirgi zaxira)
 
 Shu sababli ilova hech qachon "kalit yo'q" deb to'xtamaydi.
+
+## Meta AI haqida — "hamma narsa tekin" deganga javob
+
+- **meta.ai** — bu oddiy chat ilovasi (brauzerda). Uning **ochiq API'si yo'q**, kalit
+  olib bo'lmaydi. Saytni avtomatlashtirish (scraping) Meta shartlarini buzadi va
+  hisob bloklanadi.
+- **Lekin** Meta o'z modellarini **ochiq** qilib bergan: **Llama 3.3 / Llama 4**.
+  Ularni quyidagi xizmatlar **bepul va API bilan** beradi — bu "Meta AI tekin" degan
+  gapning haqiqiy ma'nosi:
+
+| Xizmat | Bepul limit | Karta? | Model |
+| --- | --- | --- | --- |
+| **Groq** | ~14 400 so'rov/kun | yo'q | llama-3.3-70b-versatile |
+| OpenRouter | 50–1000 so'rov/kun | yo'q | meta-llama/llama-3.3-70b-instruct:free |
+| NVIDIA NIM | 27 ta Llama modeli | yo'q | meta/llama-3.3-70b-instruct |
+| Cloudflare Workers AI | 10 000 neuron/kun | yo'q | @cf/meta/llama-3.3-70b-instruct |
+| HuggingFace Router | ~60 so'rov/soat | yo'q | Llama-3.3-70B-Instruct |
+| Cerebras | tez, bepul | **ha** | llama-3.3-70b |
+
+### Bitta env bilan almashtirish (preset)
+
+`FREE_AI_URL` ga qisqa nom yozsangiz, manzil va model avtomatik to'ldiriladi:
+
+```
+FREE_AI_URL=groq          # yoki: openrouter / nim / cloudflare / huggingface / cerebras
+FREE_AI_KEY=gsk_...       # o'sha xizmatning kaliti
+```
+
+Cloudflare uchun qo'shimcha: `CLOUDFLARE_ACCOUNT_ID=...`
+
+### Rasm (Meta/Llama chizmaydi)
+
+Llama faqat matn modeli — **rasm generatsiyasi uchun** bepul zaxira Pollinations
+(`image.pollinations.ai`, kalitsiz), sifatlisi esa Gemini (bepul kvota).

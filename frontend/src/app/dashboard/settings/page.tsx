@@ -44,8 +44,8 @@ const CONNECTIONS: Array<{
   },
   {
     key: 'groqKey',
-    name: 'Groq (bepul) — matn (tez va sifatli)',
-    desc: "Matn vazifalari uchun eng yaxshi bepul variant. Kalit: console.groq.com/keys. Bo'lmasa ham ilova ishlaydi (Pollinations zaxirasi), lekin Groq tezroq va aniqroq.",
+    name: 'Groq / Llama (bepul) — matn',
+    desc: "Meta'ning Llama modeli bepul: console.groq.com/keys (~14 400 so'rov/kun). Bu 'Meta AI tekin' degan gapning API varianti. Kalit bo'lmasa ham ilova ishlaydi (Pollinations zaxirasi).",
   },
   {
     key: 'googleClientId',

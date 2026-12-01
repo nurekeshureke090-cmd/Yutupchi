@@ -159,6 +159,7 @@ export function createApp(): Express {
         gemini: has("GEMINI_API_KEY"),
         geminiKeys: aiProviders().geminiKeys,
         freeAiUrl: has("FREE_AI_URL"),
+        freeAiPreset: aiProviders().freeAiPreset,
         aiText: has("GEMINI_API_KEY") || has("GROQ_API_KEY") || process.env.FREE_TEXT_FALLBACK !== "false",
         imageFree: true,
         groq: has("GROQ_API_KEY"),

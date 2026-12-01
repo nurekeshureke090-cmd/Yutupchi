@@ -177,18 +177,25 @@ async function freeOpenAiChat(
   userPrompt: string,
   options: { temperature?: number; maxOutputTokens?: number; topP?: number } = {},
 ): Promise<GenerateResponse | null> {
-  const base = (process.env.FREE_AI_URL ?? '').trim().replace(/\/$/, '');
+  const resolved = resolveFreeAi(
+    process.env.FREE_AI_URL,
+    process.env.FREE_AI_MODEL,
+    process.env.CLOUDFLARE_ACCOUNT_ID,
+  );
+  const base = resolved.url;
   const key = (process.env.FREE_AI_KEY ?? '').trim();
-  if (!base || !key) return null;
+  // Groq preseti uchun alohida GROQ_API_KEY ham yetarli
+  const effectiveKey = key || (resolved.preset === 'groq' ? groqKey() : '');
+  if (!base || !effectiveKey) return null;
 
   let res: Response;
   try {
     res = await fetch(`${base}/chat/completions`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${effectiveKey}` },
       signal: AbortSignal.timeout(120_000),
       body: JSON.stringify({
-        model: process.env.FREE_AI_MODEL || 'meta-llama/llama-3.3-70b-instruct:free',
+        model: resolved.model || 'meta-llama/llama-3.3-70b-instruct:free',
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
@@ -216,7 +223,8 @@ async function freeOpenAiChat(
   if (!text) throw new Error('Bepul AI xizmati bo\'sh javob qaytardi');
 
   logger.info('Bepul AI (OpenAI-mos) ishlatildi', {
-    model: process.env.FREE_AI_MODEL,
+    model: resolved.model,
+    preset: resolved.preset ?? 'custom',
     tokens: json.usage?.total_tokens ?? 0,
   });
 
@@ -228,6 +236,81 @@ async function freeOpenAiChat(
       totalTokens: json.usage?.total_tokens ?? 0,
     },
   };
+}
+
+/**
+ * TAYYOR PRESETLAR — `FREE_AI_URL` ga qisqa nom yozsangiz avtomatik to'ldiriladi.
+ *
+ * Meta AI (meta.ai) — bu chat ilovasi, ochiq API'si YO'Q. Lekin Meta'ning Llama
+ * modellari ochiq va ularni quyidagi xizmatlar BEPUL beradi (karta talab qilinmaydi):
+ *   groq        → Llama 3.3 70B, kuniga ~14 400 so'rov (eng saxiy bepul limit)
+ *   openrouter  → 20+ bepul model (`:free`), kuniga ~50-1000 so'rov
+ *   nim         → NVIDIA NIM, 27 ta Llama modeli, karta kerak emas
+ *   cloudflare  → Workers AI, kuniga 10 000 "neuron" bepul
+ *   huggingface → 100k+ ochiq model, soatiga ~60 so'rov
+ *   cerebras    → juda tez, lekin karta talab qiladi
+ */
+const FREE_AI_PRESETS: Record<
+  string,
+  { url: string; model: string; note: string }
+> = {
+  groq: {
+    url: 'https://api.groq.com/openai/v1',
+    model: 'llama-3.3-70b-versatile',
+    note: 'Llama 3.3 70B, ~14 400 so‘rov/kun',
+  },
+  openrouter: {
+    url: 'https://openrouter.ai/api/v1',
+    model: 'meta-llama/llama-3.3-70b-instruct:free',
+    note: '20+ bepul model, kuniga ~50 so‘rov',
+  },
+  nim: {
+    url: 'https://integrate.api.nvidia.com/v1',
+    model: 'meta/llama-3.3-70b-instruct',
+    note: 'NVIDIA NIM, 27 ta Llama modeli',
+  },
+  cloudflare: {
+    url: 'https://api.cloudflare.com/client/v4/accounts/{ACCOUNT_ID}/ai/v1',
+    model: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+    note: 'Workers AI, kuniga 10 000 neuron',
+  },
+  huggingface: {
+    url: 'https://router.huggingface.co/v1',
+    model: 'meta-llama/Llama-3.3-70B-Instruct',
+    note: 'HF Router, soatiga ~60 so‘rov',
+  },
+  cerebras: {
+    url: 'https://api.cerebras.ai/v1',
+    model: 'llama-3.3-70b',
+    note: 'Eng tez, karta talab qiladi',
+  },
+};
+
+/** `FREE_AI_URL` preset nomi bo'lsa — haqiqiy manzil va modelni qaytaradi */
+export function resolveFreeAi(
+  urlEnv?: string,
+  modelEnv?: string,
+  accountId?: string,
+): { url: string; model: string; preset: string | null } {
+  const rawUrl = (urlEnv ?? '').trim().replace(/\/$/, '');
+  const rawModel = (modelEnv ?? '').trim();
+  const presetKey = rawUrl.toLowerCase();
+
+  const preset = FREE_AI_PRESETS[presetKey];
+  if (preset) {
+    const url = preset.url.replace('{ACCOUNT_ID}', (accountId ?? '').trim());
+    return { url, model: rawModel || preset.model, preset: presetKey };
+  }
+  return { url: rawUrl, model: rawModel, preset: null };
+}
+
+/** Presetlar ro'yxati (UI/diagnostika uchun) */
+export function freeAiPresets(): Array<{ key: string; model: string; note: string }> {
+  return Object.entries(FREE_AI_PRESETS).map(([key, v]) => ({
+    key,
+    model: v.model,
+    note: v.note,
+  }));
 }
 
 /**
@@ -308,6 +391,7 @@ export function aiProviders(): {
   groq: boolean;
   groqModel: string;
   freeAiUrl: boolean;
+  freeAiPreset: string | null;
 } {
   return {
     gemini: Boolean((process.env.GEMINI_API_KEY ?? '').trim()),
@@ -315,6 +399,7 @@ export function aiProviders(): {
     groq: Boolean(groqKey()),
     groqModel: groqModel(),
     freeAiUrl: Boolean((process.env.FREE_AI_URL ?? '').trim()),
+    freeAiPreset: resolveFreeAi(process.env.FREE_AI_URL, process.env.FREE_AI_MODEL, process.env.CLOUDFLARE_ACCOUNT_ID).preset,
   };
 }
 
