@@ -346,15 +346,28 @@ export default function YouTubePage() {
 
           {error && (
             <p className="mt-3 rounded-lg border border-amber-500/25 bg-amber-500/[0.07] px-3 py-2 text-[11.5px] leading-relaxed text-amber-200">
-              {error}
+              {caps && !caps.youtubeServerOAuth && !googleClientId()
+                ? "Kanal ulash hozircha sozlanmagan. Bu sizning xatongiz emas — sayt egasi Google OAuth'ni yoqishi kerak. " +
+                  "Bunga qadar barcha boshqa bo'limlar (ssenariy, kadr, montaj, ovoz) to'liq ishlaydi."
+                : error}
             </p>
           )}
 
           <p className="mt-4 text-center text-[11px] text-[var(--text-muted)]">{t.oauthInfo}</p>
 
-          {/* Google OAuth client ID */}
-          <div className="mt-5 space-y-2 rounded-xl border border-[#232329] bg-[#0c0c11] p-3 text-left">
-            <p className="text-[11.5px] font-bold text-white">Google OAuth (kanalni to‘liq ulash)</p>
+          {/*
+            Google OAuth client ID formasi.
+            MUHIM: Client ID — bu SAYT EGASINING sozlamasi (serverda GOOGLE_CLIENT_ID
+            env orqali turadi). Mijoz undan hech narsa kiritmasligi kerak.
+            Shuning uchun forma faqat server sozlanmagan holatda va yig'ilgan
+            holatda ko'rsatiladi — asosiy yo'l emas, "ilg'or" zaxira yo'l.
+          */}
+          {!caps?.youtubeServerOAuth && (
+          <details className="mt-5 rounded-xl border border-[#232329] bg-[#0c0c11] p-3 text-left">
+            <summary className="cursor-pointer text-[11.5px] font-bold text-white">
+              Ilg‘or: o‘zingizning Google loyihangiz bilan ulash
+            </summary>
+            <div className="mt-2 space-y-2">
             <p className="text-[10.5px] leading-relaxed text-[var(--text-tertiary)]">
               1) Google Cloud → <b className="text-white">Credentials → Create credentials → OAuth client ID</b> →{' '}
               <b className="text-white">Web application</b>
@@ -398,7 +411,9 @@ export default function YouTubePage() {
                 Google Cloud ↗
               </a>
             </div>
-          </div>
+            </div>
+          </details>
+          )}
 
           <div className="mt-3 rounded-xl border border-[#facc15]/25 bg-[#facc15]/[0.04] p-3 text-left">
             <p className="text-[11.5px] font-bold text-white">
