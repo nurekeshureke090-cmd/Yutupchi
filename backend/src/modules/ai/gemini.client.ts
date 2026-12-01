@@ -1,0 +1,798 @@
+import { logger } from '../../utils/logger.js';
+import { GoogleGenAI } from '@google/genai';
+import { generateImageFree, generateImageWithFallback } from '../model-settings/model-settings.core.js';
+
+/**
+ * Matn (LLM) uchun bepul zaxira: Groq.
+ *
+ * Gemini kaliti yo'q bo'lsa yoki kvota/limit tugasa (429), matn vazifalari
+ * Groq'ning bepul modeli bilan bajariladi. Rasm generatsiyasi faqat Gemini'da
+ * qoladi (Groq rasm chizmaydi) — u holda tushunarli xato qaytariladi.
+ *
+ * Kalit: console.groq.com/keys → GROQ_API_KEY (yoki Sozlamalar → Groq).
+ */
+const GROQ_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
+const GROQ_DEFAULT_MODEL = 'llama-3.3-70b-versatile';
+
+function groqKey(): string {
+  return (process.env.GROQ_API_KEY ?? '').trim();
+}
+
+function groqModel(): string {
+  return (process.env.GROQ_MODEL ?? '').trim() || GROQ_DEFAULT_MODEL;
+}
+
+/** Gemini kaliti yo'q / kvota tugagan bo'lsa Groq'ga tushish kerakmi? */
+function shouldFallbackToGroq(error: unknown): boolean {
+  if (!groqKey()) return false;
+  const msg = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  return (
+    msg.includes('gemini_api_key') ||
+    msg.includes('api key') ||
+    msg.includes('api_key') ||
+    msg.includes('quota') ||
+    msg.includes('rate limit') ||
+    msg.includes('resource_exhausted') ||
+    msg.includes('429') ||
+    msg.includes('permission denied') ||
+    msg.includes('unauthenticated') ||
+    msg.includes('not configured')
+  );
+}
+
+async function groqGenerate(
+  systemPrompt: string,
+  userPrompt: string,
+  options: { temperature?: number; maxOutputTokens?: number; topP?: number } = {},
+): Promise<GenerateResponse> {
+  const configured = groqModel();
+  // Model o'chirilgan/boshqa nom bo'lsa avtomatik zaxira modellarga o'tamiz.
+  const models = [...new Set([configured, GROQ_DEFAULT_MODEL, 'llama-3.1-8b-instant'])];
+  let lastError = '';
+
+  for (const model of models) {
+    try {
+      const res = await fetch(GROQ_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${groqKey()}`,
+        },
+        body: JSON.stringify({
+          model,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt },
+          ],
+          temperature: options.temperature ?? 0.7,
+          top_p: options.topP ?? 0.95,
+          max_tokens: options.maxOutputTokens ?? 4096,
+        }),
+      });
+
+      if (!res.ok) {
+        const text = await res.text();
+        lastError = `Groq API ${res.status}: ${text.slice(0, 200)}`;
+        // model yo'q / ruxsat yo'q → keyingi modelni sinab ko'ramiz
+        if (res.status === 400 || res.status === 404 || res.status === 401 || res.status === 403) {
+          logger.warn(`Groq model "${model}" ishlamadi (${res.status}) — keyingisi sinaladi`);
+          continue;
+        }
+        throw new Error(lastError);
+      }
+
+      const json = (await res.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+        usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+      };
+
+      const text = json.choices?.[0]?.message?.content ?? '';
+      if (!text) {
+        lastError = 'Groq bo\'sh javob qaytardi';
+        continue;
+      }
+
+      logger.info('Groq API call successful (fallback)', {
+        model,
+        tokens: json.usage?.total_tokens ?? 0,
+      });
+
+      return {
+        text,
+        usage: {
+          promptTokens: json.usage?.prompt_tokens ?? 0,
+          candidatesTokens: json.usage?.completion_tokens ?? 0,
+          totalTokens: json.usage?.total_tokens ?? 0,
+        },
+      };
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : String(err);
+      if (lastError.includes("Groq'ga ulanib bo'lmadi") || lastError.includes('fetch failed')) {
+        throw new Error(
+          `Groq'ga ulanib bo'lmadi (${lastError}). Internet/chegara yoki GROQ_API_KEY ni tekshiring.`,
+        );
+      }
+    }
+  }
+
+  throw new Error(`Groq ishlamadi: ${lastError}`);
+}
+
+/**
+ * KALITLAR HOVUZI (key pool) — bir nechta bepul kalitni navbat bilan ishlatadi.
+ *
+ * Nega kerak: har bepul kalitning kunlik kvotasi bor. 5 ta bepul Google hisobidan
+ * olingan kalit = ~5x kunlik limit. Bu "yangi kalit yaratadigan" sehrli vosita EMAS —
+ * shunchaki bir nechta HAQIQIY kalitni navbat bilan ishlatish (round-robin).
+ *
+ * Kalitlar `GEMINI_API_KEYS` ga vergul bilan yoziladi:
+ *   GEMINI_API_KEYS=AIza...,AIza...,AIza...
+ * Yoki bitta qatorda Sozlamalar → Ulanishlar → Gemini maydoniga vergul bilan.
+ *
+ * MUHIM: kalitlarni avtomatik generatsiya qiluvchi GitHub loyihalari (kvota aylanib
+ * o'tadigan "key rotator", "leech" skriptlari) — bu Google shartlarini buzadi,
+ * hisob bloklanadi va foyda bermaydi. Bu yerda faqat O'ZINGIZ yaratgan kalitlar.
+ */
+const keyPool: string[] = [];
+let keyCursor = 0;
+
+/** Hovuzni yangilash (env + foydalanuvchi kalitidan) */
+export function refreshKeyPool(userKey?: string | null): string[] {
+  const raw = [process.env.GEMINI_API_KEYS ?? '', process.env.GEMINI_API_KEY ?? '', userKey ?? '']
+    .join(',')
+    .split(/[,\s]+/)
+    .map((k) => k.trim())
+    .filter((k) => k.length > 10);
+
+  const unique = [...new Set(raw)];
+  keyPool.length = 0;
+  keyPool.push(...unique);
+  return unique;
+}
+
+/** Navbatdagi kalit (round-robin) — kvota tugagan kalit keyingisiga o'tadi */
+function nextKey(): string | null {
+  if (keyPool.length === 0) refreshKeyPool();
+  if (keyPool.length === 0) return null;
+  const key = keyPool[keyCursor % keyPool.length]!;
+  keyCursor = (keyCursor + 1) % keyPool.length;
+  return key;
+}
+
+/** Hovuzdagi kalitlar soni (diagnostika uchun) */
+export function keyPoolSize(): number {
+  if (keyPool.length === 0) refreshKeyPool();
+  return keyPool.length;
+}
+
+/**
+ * Bepul matn/rasm zaxirasi — ko'p provayderli OPENAI-mos API.
+ *
+ * Bitta `FREE_AI_URL` + `FREE_AI_KEY` bilan istalgan OpenAI-mos bepul xizmat
+ * ishlaydi: OpenRouter (`https://openrouter.ai/api/v1`), Groq, Cerebras,
+ * Mistral, Together, GitHub Models va h.k.
+ */
+async function freeOpenAiChat(
+  systemPrompt: string,
+  userPrompt: string,
+  options: { temperature?: number; maxOutputTokens?: number; topP?: number } = {},
+): Promise<GenerateResponse | null> {
+  const resolved = resolveFreeAi(
+    process.env.FREE_AI_URL,
+    process.env.FREE_AI_MODEL,
+    process.env.CLOUDFLARE_ACCOUNT_ID,
+  );
+  const base = resolved.url;
+  const key = (process.env.FREE_AI_KEY ?? '').trim();
+  // Groq preseti uchun alohida GROQ_API_KEY ham yetarli
+  const effectiveKey = key || (resolved.preset === 'groq' ? groqKey() : '');
+  if (!base || !effectiveKey) return null;
+
+  let res: Response;
+  try {
+    res = await fetch(`${base}/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${effectiveKey}` },
+      signal: AbortSignal.timeout(120_000),
+      body: JSON.stringify({
+        model: resolved.model || 'meta-llama/llama-3.3-70b-instruct:free',
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        temperature: options.temperature ?? 0.7,
+        max_tokens: options.maxOutputTokens ?? 4096,
+      }),
+    });
+  } catch (err) {
+    throw new Error(
+      `Bepul AI manziliga ulanib bo'lmadi (${err instanceof Error ? err.message : String(err)})`,
+    );
+  }
+
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    throw new Error(`Bepul AI xizmati ${res.status}: ${body.slice(0, 160)}`);
+  }
+
+  const json = (await res.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+    usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+  };
+  const text = json.choices?.[0]?.message?.content ?? '';
+  if (!text) throw new Error('Bepul AI xizmati bo\'sh javob qaytardi');
+
+  logger.info('Bepul AI (OpenAI-mos) ishlatildi', {
+    model: resolved.model,
+    preset: resolved.preset ?? 'custom',
+    tokens: json.usage?.total_tokens ?? 0,
+  });
+
+  return {
+    text,
+    usage: {
+      promptTokens: json.usage?.prompt_tokens ?? 0,
+      candidatesTokens: json.usage?.completion_tokens ?? 0,
+      totalTokens: json.usage?.total_tokens ?? 0,
+    },
+  };
+}
+
+/**
+ * TAYYOR PRESETLAR — `FREE_AI_URL` ga qisqa nom yozsangiz avtomatik to'ldiriladi.
+ *
+ * Meta AI (meta.ai) — bu chat ilovasi, ochiq API'si YO'Q. Lekin Meta'ning Llama
+ * modellari ochiq va ularni quyidagi xizmatlar BEPUL beradi (karta talab qilinmaydi):
+ *   groq        → Llama 3.3 70B, kuniga ~14 400 so'rov (eng saxiy bepul limit)
+ *   openrouter  → 20+ bepul model (`:free`), kuniga ~50-1000 so'rov
+ *   nim         → NVIDIA NIM, 27 ta Llama modeli, karta kerak emas
+ *   cloudflare  → Workers AI, kuniga 10 000 "neuron" bepul
+ *   huggingface → 100k+ ochiq model, soatiga ~60 so'rov
+ *   cerebras    → juda tez, lekin karta talab qiladi
+ */
+const FREE_AI_PRESETS: Record<
+  string,
+  { url: string; model: string; note: string }
+> = {
+  groq: {
+    url: 'https://api.groq.com/openai/v1',
+    model: 'llama-3.3-70b-versatile',
+    note: 'Llama 3.3 70B, ~14 400 so‘rov/kun',
+  },
+  openrouter: {
+    url: 'https://openrouter.ai/api/v1',
+    model: 'meta-llama/llama-3.3-70b-instruct:free',
+    note: '20+ bepul model, kuniga ~50 so‘rov',
+  },
+  nim: {
+    url: 'https://integrate.api.nvidia.com/v1',
+    model: 'meta/llama-3.3-70b-instruct',
+    note: 'NVIDIA NIM, 27 ta Llama modeli',
+  },
+  cloudflare: {
+    url: 'https://api.cloudflare.com/client/v4/accounts/{ACCOUNT_ID}/ai/v1',
+    model: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+    note: 'Workers AI, kuniga 10 000 neuron',
+  },
+  huggingface: {
+    url: 'https://router.huggingface.co/v1',
+    model: 'meta-llama/Llama-3.3-70B-Instruct',
+    note: 'HF Router, soatiga ~60 so‘rov',
+  },
+  cerebras: {
+    url: 'https://api.cerebras.ai/v1',
+    model: 'llama-3.3-70b',
+    note: 'Eng tez, karta talab qiladi',
+  },
+};
+
+/** `FREE_AI_URL` preset nomi bo'lsa — haqiqiy manzil va modelni qaytaradi */
+export function resolveFreeAi(
+  urlEnv?: string,
+  modelEnv?: string,
+  accountId?: string,
+): { url: string; model: string; preset: string | null } {
+  const rawUrl = (urlEnv ?? '').trim().replace(/\/$/, '');
+  const rawModel = (modelEnv ?? '').trim();
+  const presetKey = rawUrl.toLowerCase();
+
+  const preset = FREE_AI_PRESETS[presetKey];
+  if (preset) {
+    const url = preset.url.replace('{ACCOUNT_ID}', (accountId ?? '').trim());
+    return { url, model: rawModel || preset.model, preset: presetKey };
+  }
+  return { url: rawUrl, model: rawModel, preset: null };
+}
+
+/** Presetlar ro'yxati (UI/diagnostika uchun) */
+export function freeAiPresets(): Array<{ key: string; model: string; note: string }> {
+  return Object.entries(FREE_AI_PRESETS).map(([key, v]) => ({
+    key,
+    model: v.model,
+    note: v.note,
+  }));
+}
+
+/**
+ * Uchinchi (oxirgi) zaxira: Pollinations matn API — kalitsiz va bepul.
+ * Faqat Gemini ham, Groq ham bo'lmaganda ishlatiladi (sifat pastroq).
+ */
+export async function pollinationsText(
+  systemPrompt: string,
+  userPrompt: string,
+  options: { temperature?: number; maxOutputTokens?: number } = {},
+): Promise<GenerateResponse> {
+  if (process.env.FREE_TEXT_FALLBACK === 'false') {
+    throw new Error("Bepul matn zaxirasi o'chirilgan (FREE_TEXT_FALLBACK=false)");
+  }
+
+  let res: Response;
+  try {
+    res = await fetch('https://text.pollinations.ai/openai', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      signal: AbortSignal.timeout(120_000),
+      body: JSON.stringify({
+        model: process.env.FREE_TEXT_MODEL || 'openai',
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        temperature: options.temperature ?? 0.7,
+        max_tokens: options.maxOutputTokens ?? 4096,
+        referrer: 'nurauto',
+      }),
+    });
+  } catch (err) {
+    throw new Error(
+      `Bepul matn xizmatiga ulanib bo'lmadi (${err instanceof Error ? err.message : String(err)})`,
+    );
+  }
+
+  // Bepul tarifda IP boshiga ~45 soniyada 1 so'rov (402/429), xizmat band
+  // bo'lsa 503. Server aytgan vaqtni kutib bir marta qayta urinamiz — shoshilinch emas, lekin
+  // aks holda ketma-ket chaqiruvlarning ikkinchisi doim yiqilardi.
+  if (res.status === 402 || res.status === 429 || res.status === 503) {
+    const body = await res.clone().text().catch(() => '');
+    const m = /retry\s+after\s+(\d+)\s*s/i.exec(body);
+    const wait = Math.min(m ? Number(m[1]) : 45, 90) * 1000;
+
+    logger.info('Bepul matn limiti — kutilmoqda', { soniya: Math.round(wait / 1000) });
+    await new Promise((r) => setTimeout(r, wait + 1500));
+
+    try {
+      res = await fetch('https://text.pollinations.ai/openai', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        signal: AbortSignal.timeout(120_000),
+        body: JSON.stringify({
+          model: process.env.FREE_TEXT_MODEL || 'openai',
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt },
+          ],
+          temperature: options.temperature ?? 0.7,
+          max_tokens: options.maxOutputTokens ?? 4096,
+          referrer: 'nurauto',
+        }),
+      });
+    } catch (err) {
+      throw new Error(
+        `Bepul matn xizmatiga ulanib bo'lmadi (${err instanceof Error ? err.message : String(err)})`,
+      );
+    }
+  }
+
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    throw new Error(`Bepul matn xizmati ${res.status}: ${body.slice(0, 160)}`);
+  }
+
+  const raw = (await res.text()).trim();
+  let text = raw;
+  try {
+    const json = JSON.parse(raw) as {
+      choices?: Array<{ message?: { content?: string } }>;
+      usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+    };
+    if (json.choices?.[0]?.message?.content) {
+      text = json.choices[0].message.content;
+      logger.info('Pollinations matn (bepul) ishlatildi', {
+        tokens: json.usage?.total_tokens ?? 0,
+      });
+      return {
+        text,
+        usage: {
+          promptTokens: json.usage?.prompt_tokens ?? 0,
+          candidatesTokens: json.usage?.completion_tokens ?? 0,
+          totalTokens: json.usage?.total_tokens ?? 0,
+        },
+      };
+    }
+  } catch {
+    // sof matn javobi — pastda qaytariladi
+  }
+
+  if (!text) throw new Error('Bepul matn xizmati bo\'sh javob qaytardi');
+  logger.info('Pollinations matn (bepul) ishlatildi');
+  return { text };
+}
+
+/** Qaysi provayder ishlatilmoqda (UI/diagnostika uchun) */
+export function aiProviders(): {
+  gemini: boolean;
+  geminiKeys: number;
+  groq: boolean;
+  groqModel: string;
+  freeAiUrl: boolean;
+  freeAiPreset: string | null;
+} {
+  return {
+    gemini: Boolean((process.env.GEMINI_API_KEY ?? '').trim()),
+    geminiKeys: keyPoolSize(),
+    groq: Boolean(groqKey()),
+    groqModel: groqModel(),
+    freeAiUrl: Boolean((process.env.FREE_AI_URL ?? '').trim()),
+    freeAiPreset: resolveFreeAi(process.env.FREE_AI_URL, process.env.FREE_AI_MODEL, process.env.CLOUDFLARE_ACCOUNT_ID).preset,
+  };
+}
+
+export interface GeminiConfig {
+  apiKey: string;
+  model: string;
+  temperature?: number;
+  maxOutputTokens?: number;
+  topP?: number;
+  topK?: number;
+}
+
+export interface GenerateOptions {
+  temperature?: number;
+  maxOutputTokens?: number;
+  topP?: number;
+  topK?: number;
+}
+
+export interface GenerateResponse {
+  text: string;
+  usage?: {
+    promptTokens: number;
+    candidatesTokens: number;
+    totalTokens: number;
+  };
+}
+
+export interface ImageGenerationOptions {
+  prompt: string;
+  aspectRatio?: '1:1' | '3:4' | '4:3' | '9:16' | '16:9';
+  imageSize?: string;
+}
+
+export interface ImageGenerationResponse {
+  imageData: string;
+  mimeType?: string;
+}
+
+/** JSON matnini xavfsiz o'qish — xato bo'lsa `null` (zanjirda keyingi usul sinaladi). */
+function tryParseJson(text: string): Record<string, unknown> | null {
+  try {
+    const parsed = JSON.parse(text.trim());
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Matn ichidan birinchi to'liq `{…}` blokini ajratib oladi (qavslar balansi bo'yicha).
+ * Bepul modellar ko'pincha javobni gap bilan o'raydi: "Mana tahlil: { … }".
+ * Satr ichidagi qavslar (`"…{…}…"`) hisobga olinmaydi.
+ */
+function extractFirstJsonObject(text: string): string | null {
+  const start = text.indexOf('{');
+  if (start === -1) return null;
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === '{') depth += 1;
+    else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) return text.slice(start, i + 1);
+    }
+  }
+  return null;
+}
+
+export class GeminiClient {
+  private genAI: GoogleGenAI;
+  private configured: boolean;
+  private model: string;
+  private defaultConfig: {
+    temperature: number;
+    maxOutputTokens: number;
+    topP: number;
+    topK: number;
+  };
+
+  constructor(config: GeminiConfig) {
+    // Kalit bo'lmasa ham obyekt quriladi — server ishga tushsin va UI ochilsin.
+    // Xato faqat AI haqiqatan chaqirilganda beriladi, shunda kalitsiz ham
+    // ilovani ochib ko'rish mumkin.
+    this.configured = Boolean(config.apiKey);
+
+    if (!this.configured) {
+      logger.warn('GEMINI_API_KEY yo\'q — AI qadamlari ishlamaydi, qolgani ishlaydi');
+    }
+
+    this.genAI = new GoogleGenAI({
+      apiKey: config.apiKey || 'not-configured',
+    });
+
+    this.model = config.model;
+    this.defaultConfig = {
+      temperature: config.temperature || 0.7,
+      maxOutputTokens: config.maxOutputTokens || 8192,
+      topP: config.topP || 0.95,
+      topK: config.topK || 40,
+    };
+
+    if (this.configured) {
+      logger.info(`Gemini client initialized with model: ${this.model}`);
+    }
+  }
+
+  /** AI chaqirilishidan oldin kalit borligini tekshiradi */
+  private ensureConfigured(): void {
+    if (!this.configured) {
+      throw new Error(
+        'GEMINI_API_KEY sozlanmagan. backend/.env ichiga kalitingizni qo\'shing (aistudio.google.com). ' +
+          'Muqobil: GROQ_API_KEY (console.groq.com/keys — bepul).'
+      );
+    }
+  }
+
+  async generate(
+    systemPrompt: string,
+    userPrompt: string,
+    options: GenerateOptions = {}
+  ): Promise<GenerateResponse> {
+    const startTime = Date.now();
+
+    try {
+      this.ensureConfigured();
+      const config = { ...this.defaultConfig, ...options };
+      const fullPrompt = `${systemPrompt}\n\n${userPrompt}`;
+
+      const response = await this.genAI.models.generateContent({
+        model: this.model,
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: fullPrompt,
+              },
+            ],
+          },
+        ],
+        config: {
+          temperature: config.temperature,
+          topP: config.topP,
+          topK: config.topK,
+          maxOutputTokens: config.maxOutputTokens,
+        },
+      });
+
+      const responseTime = Date.now() - startTime;
+
+      if (!response.text) {
+        throw new Error('No text in Gemini response');
+      }
+
+      logger.info('Gemini API call successful', {
+        model: this.model,
+        responseTime,
+        tokens: response.usageMetadata?.totalTokenCount || 0,
+      });
+
+      return {
+        text: response.text,
+        usage: {
+          promptTokens: response.usageMetadata?.promptTokenCount || 0,
+          candidatesTokens: response.usageMetadata?.candidatesTokenCount || 0,
+          totalTokens: response.usageMetadata?.totalTokenCount || 0,
+        },
+      };
+    } catch (error) {
+      const responseTime = Date.now() - startTime;
+
+      // Gemini ishlamasa (kalit yo'q, kvota tugagan) — kalitlar hovuzi va bepul zaxiralar
+      const fallbackOpts = {
+        temperature: (options as GenerateOptions).temperature,
+        maxOutputTokens: (options as GenerateOptions).maxOutputTokens,
+        topP: (options as GenerateOptions).topP,
+      };
+      const reason = error instanceof Error ? error.message.slice(0, 160) : String(error);
+
+      // 1) Hovuzda boshqa Gemini kaliti bo'lsa — o'sha bilan qayta urinamiz
+      //    (kunlik kvota tugagan kalit keyingisiga o'tadi)
+      const pool = refreshKeyPool();
+      if (pool.length > 1 || (pool.length === 1 && !this.configured)) {
+        for (let attempt = 0; attempt < Math.min(pool.length, 4); attempt += 1) {
+          const key = nextKey();
+          if (!key) break;
+          try {
+            logger.info(`Gemini kliti #${keyCursor}/${pool.length} bilan qayta urinish`);
+            const retry = new GeminiClient({ apiKey: key, model: this.model });
+            return await retry.generate(systemPrompt, userPrompt, options);
+          } catch {
+            // keyingi kalit
+          }
+        }
+      }
+
+      // 2) Groq (bepul, tez)
+      if (shouldFallbackToGroq(error)) {
+        logger.warn('Gemini ishlamadi — Groq zaxirasiga o\'tildi', { reason, responseTime });
+        try {
+          return await groqGenerate(systemPrompt, userPrompt, fallbackOpts);
+        } catch (groqError) {
+          logger.warn('Groq ham ishlamadi — keyingi bepul zaxira sinaladi', {
+            reason: groqError instanceof Error ? groqError.message.slice(0, 160) : String(groqError),
+          });
+        }
+      }
+
+      // 3) FREE_AI_URL (OpenRouter/Cerebras/Mistral/GitHub Models … — OpenAI-mos)
+      try {
+        const free = await freeOpenAiChat(systemPrompt, userPrompt, fallbackOpts);
+        if (free) return free;
+      } catch (freeError) {
+        logger.warn('FREE_AI_URL zaxirasi ishlamadi', {
+          reason: freeError instanceof Error ? freeError.message.slice(0, 160) : String(freeError),
+        });
+      }
+
+      // 4) Oxirgi zaxira: Pollinations (kalitsiz)
+      if (reason.includes('GEMINI_API_KEY') || reason.includes('not configured') || shouldFallbackToGroq(error)) {
+        logger.warn('Bepul Pollinations matn zaxirasi ishlatiladi');
+        return pollinationsText(systemPrompt, userPrompt, fallbackOpts);
+      }
+
+      if (error instanceof Error) {
+        logger.error('Gemini client error:', {
+          error: error.message,
+          stack: error.stack,
+          model: this.model,
+          responseTime,
+        });
+        throw error;
+      }
+
+      logger.error('Unknown Gemini client error:', {
+        error,
+        model: this.model,
+        responseTime,
+      });
+      throw new Error('Unknown error occurred while calling Gemini API');
+    }
+  }
+
+  async generateJSON<T>(
+    systemPrompt: string,
+    userPrompt: string,
+    options: GenerateOptions = {}
+  ): Promise<T & { _usage?: { promptTokens: number; candidatesTokens: number; totalTokens: number } }> {
+    const response = await this.generate(systemPrompt, userPrompt, options);
+
+    try {
+      const json = JSON.parse(response.text);
+      return {
+        ...json,
+        _usage: response.usage,
+      };
+    } catch (error) {
+      logger.error('Failed to parse Gemini JSON response:', {
+        text: response.text.substring(0, 500),
+        error: error instanceof Error ? error.message : 'Unknown error',
+      });
+
+      /**
+       * Bepul modellar (Pollinations / Groq / FREE_AI_URL) JSON'ni har xil o'raydi:
+       *   ```json {…} ```      — markdown panjara
+       *   ``` {…} ```          — tilsiz panjara
+       *   "Mana javob: {…}"    — oldida gap
+       * Shuning uchun avval panjaralarni olib tashlaymiz, keyin matn ichidan eng
+       * katta `{…}` blokini ajratamiz.
+       */
+      // 1) Har qanday ```…``` blokining ichi
+      const fenced = response.text.match(/```(?:json)?\s*([\s\S]*?)```/);
+      if (fenced) {
+        const parsed = tryParseJson(fenced[1]);
+        if (parsed) return { ...(parsed as T), _usage: response.usage };
+      }
+
+      // 2) Matn ichidagi birinchi to'liq `{…}` (qavslar balansi bo'yicha)
+      const embedded = extractFirstJsonObject(response.text);
+      if (embedded) {
+        const parsed = tryParseJson(embedded);
+        if (parsed) return { ...(parsed as T), _usage: response.usage };
+      }
+
+      throw new Error('Failed to parse Gemini response as JSON');
+    }
+  }
+
+  async generateImage(options: ImageGenerationOptions): Promise<ImageGenerationResponse> {
+    const startTime = Date.now();
+
+    // 1) Gemini kaliti bo'lsa — sifatli model (bepul limit ichida)
+    if ((process.env.GEMINI_API_KEY ?? '').trim()) {
+      try {
+        const result = await generateImageWithFallback(
+          process.env.GEMINI_API_KEY || '',
+          options.prompt,
+        );
+
+        logger.info('Image generated successfully', {
+          model: result.model,
+          responseTime: Date.now() - startTime,
+          mimeType: result.mimeType,
+          size: result.imageData.length,
+        });
+
+        return { imageData: result.imageData, mimeType: result.mimeType };
+      } catch (error) {
+        logger.warn('Gemini rasm ishlamadi — bepul Pollinations zaxirasiga o\'tildi', {
+          reason: error instanceof Error ? error.message.slice(0, 160) : String(error),
+        });
+      }
+    }
+
+    // 2) Kalitsiz/bepul zaxira — billing talab qilinmaydi
+    const free = await generateImageFree(options.prompt, options.aspectRatio);
+    logger.info('Image generated with free provider', {
+      model: free.model,
+      responseTime: Date.now() - startTime,
+    });
+    return { imageData: free.imageData, mimeType: free.mimeType };
+  }
+
+  async generateMultipleImages(
+    prompts: string[],
+    _options: Omit<ImageGenerationOptions, 'prompt'> = {}
+  ): Promise<ImageGenerationResponse[]> {
+    const results: ImageGenerationResponse[] = [];
+
+    for (let i = 0; i < prompts.length; i++) {
+      logger.info(`Generating image ${i + 1}/${prompts.length}`);
+
+      const result = await this.generateImage({
+        prompt: prompts[i],
+      });
+
+      results.push(result);
+
+      if (i < prompts.length - 1) {
+        await this.sleep(1000);
+      }
+    }
+
+    return results;
+  }
+
+  private sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+}
