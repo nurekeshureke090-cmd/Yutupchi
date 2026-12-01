@@ -2,43 +2,64 @@
 
 ## Ikki repo bor
 
-| Repo | Nima uchun | Holat |
+| Repo | Nima | Sayt shundan quriladimi |
 | --- | --- | --- |
-| `nurekeshureke090-cmd/Yutupchi` | Bizning ishlar shu yerda (Next.js UI + Express API, 213 fayl) | sayt **bu repo'dan qurilmaydi** |
-| `nurekeshureke090-cmd/Nurautoklentga` | Vercel shu repo'ga bog'langan, `main` branch | **sayt shu repo'dan quriladi** |
+| `nurekeshureke090-cmd/Yutupchi` | Bizning ishlar (PR #1, 40 commit) | ❌ yo'q |
+| `nurekeshureke090-cmd/Nurautoklentga` | Vercel shu yerga bog'langan, `main` | ✅ **HA** |
 
 Vercel loyihasi: `nurautoklentga` (`prj_3ksPAM7U742iflMdE2w8gztDd61k`),
 `rootDirectory=frontend`, production branch `main`.
 
-## Muammo
+## `Nurautoklentga` hozirgi holati (2026-12-01 tekshiruv)
 
-Men deploy qilgan har bir versiya `Yutupchi` repo commit'idan majburan quriladi,
-lekin loyihaning rasmiy repo manzili `Nurautoklentga`. Kimdir `Nurautoklentga` ga
-push qilsa yoki Vercel'da "Redeploy" bosilsa — bizning kod ustidan yoziladi.
+BOR ✅
+- `radar`, `retention`, `UploadReviewModal` — Claude'ning yangi ishlari
+- `scenes / montage / voices / insights` sahifalari
+- AI: kalitlar hovuzi (`GEMINI_API_KEYS`), `FREE_AI_URL` presetlari,
+  `generateImageFree` (Pollinations), `pollinationsText`
+- `guestLogin` 404 fix (GUEST_MODE qattiq sharti olib tashlangan)
+- Rasm rate-limit (`fetchImageWithRateLimit`, `retryDelayMs`)
 
-## Birlashtirish holati
+YO'Q ❌ (sayt shularsiz ishlamaydi)
+- **`ws` bundle fix** — `"ws"` hali `external` ro'yxatida
+- **`/backend/diag`** — diagnostika endpointi
+- **Login olib tashlanishi** — Google login hali bor, `/login` ga qaytariladi
 
-Birlashtirilgan commit tayyor: `patches/nurautoklentga-mirror.patch`
-(103 fayl, +20671/−1491). Ichida:
+## Tayyor patch
 
-- Qo'shildi: Loyihalar / scene plan / montaj (Remotion) / voices / insights,
-  AI kalitlar hovuzi, `FREE_AI_URL` presetlari, Pollinations zaxirasi,
-  YouTube transcript tahlili, wizard script, settings moduli, hujjatlar.
-- Saqlab qolindi: `video.service.ts` xfade tuzatishi (audio uzluksiz),
-  `audio.service.ts` chunk 2000 + retry 3, extension o'zgarishlari.
-- Sinov: backend `tsc`+build OK, frontend build OK.
+`patches/nurautoklentga-ws-login-fix.patch` — 6 fayl:
 
-**Push qilish uchun GitHub ruxsati kerak** — `Nurautoklentga` repo'siga yozish
-403 qaytardi (`Resource not accessible by integration`). Arena'da GitHub'ni
-qayta ulash kerak (repo ruxsati bilan), keyin patch qo'llanadi.
+| Fayl | O'zgarish |
+| --- | --- |
+| `frontend/scripts/build-backend.mjs` | `"ws"` external'dan chiqarildi |
+| `backend/src/modules/auth/auth.routes.ts` | `/auth/google` → 410, passport olib tashlandi |
+| `backend/src/modules/auth/guest-mode.ts` | `isGoogleLoginEnabled()` → doim false |
+| `frontend/src/app/login/page.tsx` | Google tugmasi olib tashlandi, avtomatik kirish |
+| `frontend/src/app/dashboard/layout.tsx` | `/login` ga qaytarish olib tashlandi |
+| `frontend/src/context/AuthContext.tsx` | `login()` mehmon sessiyasini ochadi |
 
-## Patch'ni qanday qo'llash (ruxsat bergandan keyin)
+Claude'ning `radar/retention/upload-review` ishlariga **tegilmagan** — sinovda
+`/dashboard/radar` 200 qaytardi.
+
+## Qanday qo'llash (ruxsat bergandan keyin)
 
 ```bash
 git clone https://github.com/nurekeshureke090-cmd/Nurautoklentga.git
 cd Nurautoklentga
-git am /path/to/patches/nurautoklentga-mirror.patch
+git am /path/to/patches/nurautoklentga-ws-login-fix.patch
 git push origin main
 ```
 
-Vercel keyin avtomatik deploy qiladi (yoki `vercel --prod`).
+Vercel avtomatik deploy qiladi (yoki Vercel'da Redeploy bosing).
+
+## Nega hozir qo'lda qo'llanmayapti
+
+Arena'dagi GitHub ulanishi `Yutupchi` ga yozadi, `Nurautoklentga` ga **yo'q**:
+
+```
+remote: Permission to nurekeshureke090-cmd/Nurautoklentga.git denied (403)
+Resource not accessible by integration
+```
+
+Yechim: Arena'da GitHub'ni qayta ulash va ruxsat berishda **`Nurautoklentga`**
+repo'sini ham belgilash.

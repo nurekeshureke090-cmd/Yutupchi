@@ -1,0 +1,281 @@
+From 4302ed271b1660a733c180b99dc71a449badc0a0 Mon Sep 17 00:00:00 2001
+From: nurekeshureke090-cmd <nurekeshureke090@gmail.com>
+Date: Tue, 1 Dec 2026 12:40:26 +0000
+Subject: [PATCH] fix: ws crash + login butunlay olib tashlandi
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+1) ASOSIY XATO — 'Cannot find module ws':
+   isomorphic-ws (edge-tts orqali) require('ws') qiladi, lekin
+   build-backend.mjs ws ni external qilgan edi. Vercel da ws yo'q,
+   shuning uchun butun backend 'Cannot find module ws' bilan yiqilardi.
+   -> ws external royxatidan chiqarildi (sof JS, native emas).
+
+2) LOGIN OLIB TASHLANDI:
+   - auth.routes: /auth/google va /auth/google/callback -> 410 Gone
+     passport va requireGoogle olib tashlandi
+   - guest-mode: isGoogleLoginEnabled() doim false
+   - login sahifasi: ochilishi bilan mehmon sessiyasi AVTOMATIK
+   - dashboard/layout: /login ga qaytarish olib tashlandi
+   - AuthContext: login() endi Google ga yubormaydi
+
+Tegilmadi: Claude ning radar/retention/upload-review ishlari, Flow, TTS.
+
+SINOV (next start + proksi, SQLite yo'q, GUEST_MODE env yo'q):
+  /backend/capabilities    -> 200 googleLogin:false guestMode:true
+  POST /backend/auth/guest -> 200 + accessToken
+  GET  /backend/auth/google-> 410
+  /dashboard/radar         -> 200 (Claude ishi buzilmadi)
+  /dashboard/scenes|montage|voices -> 200
+  backend tsc + build OK, frontend build Compiled successfully
+---
+ backend/src/modules/auth/auth.routes.ts | 59 +++++------------------
+ backend/src/modules/auth/guest-mode.ts  |  6 +--
+ frontend/scripts/build-backend.mjs      |  1 -
+ frontend/src/app/dashboard/layout.tsx   |  7 +--
+ frontend/src/app/login/page.tsx         | 63 ++++++++++++-------------
+ frontend/src/context/AuthContext.tsx    | 15 +++++-
+ 6 files changed, 57 insertions(+), 94 deletions(-)
+
+diff --git a/backend/src/modules/auth/auth.routes.ts b/backend/src/modules/auth/auth.routes.ts
+index 98029d8..54cdd1e 100644
+--- a/backend/src/modules/auth/auth.routes.ts
++++ b/backend/src/modules/auth/auth.routes.ts
+@@ -1,22 +1,19 @@
+ import { Router, type RequestHandler } from 'express';
+-import passport from 'passport';
+ import { AuthController } from './auth.controller.js';
+ import { authenticate } from './auth.middleware.js';
+-import { googleConfigured } from './passport.js';
+ 
+ const router = Router();
+ const authController = new AuthController();
+ 
+-/** Google sozlanmagan bo'lsa aniq xabar beramiz, passport xatosi emas */
+-const requireGoogle: RequestHandler = (_req, res, next) => {
+-  if (!googleConfigured) {
+-    res.status(503).json({
+-      success: false,
+-      message: 'Google orqali kirish sozlanmagan',
+-    });
+-    return;
+-  }
+-  next();
++/**
++ * Google orqali KIRISH olib tashlangan.
++ * Eski havolalar/osib qolgan tugmalar uchun aniq javob qaytaramiz.
++ */
++const googleRemoved: RequestHandler = (_req, res) => {
++  res.status(410).json({
++    success: false,
++    message: "Google orqali kirish olib tashlangan. 'Kirish' tugmasidan foydalaning.",
++  });
+ };
+ 
+ /**
+@@ -36,42 +33,8 @@ const requireGoogle: RequestHandler = (_req, res, next) => {
+  *       302:
+  *         description: Redirect to Google login
+  */
+-router.get(
+-  '/google',
+-  requireGoogle,
+-  passport.authenticate('google', {
+-    scope: ['profile', 'email'],
+-    session: false,
+-  })
+-);
+-
+-/**
+- * @swagger
+- * /auth/google/callback:
+- *   get:
+- *     summary: Google OAuth callback
+- *     tags: [Auth]
+- *     parameters:
+- *       - in: query
+- *         name: code
+- *         schema:
+- *           type: string
+- *         description: Authorization code from Google
+- *     responses:
+- *       302:
+- *         description: Redirect to frontend with token
+- *       400:
+- *         description: Authentication failed
+- */
+-router.get(
+-  '/google/callback',
+-  requireGoogle,
+-  passport.authenticate('google', {
+-    session: false,
+-    failureRedirect: `${process.env.FRONTEND_URL}/login?error=authentication_failed`,
+-  }),
+-  authController.googleCallback
+-);
++router.get('/google', googleRemoved);
++router.get('/google/callback', googleRemoved);
+ 
+ /**
+  * @swagger
+diff --git a/backend/src/modules/auth/guest-mode.ts b/backend/src/modules/auth/guest-mode.ts
+index bcae728..2dffc13 100644
+--- a/backend/src/modules/auth/guest-mode.ts
++++ b/backend/src/modules/auth/guest-mode.ts
+@@ -26,9 +26,7 @@ export function isGuestModeEnabled(): boolean {
+   return !googleConfigured;
+ }
+ 
+-/** Google orqali kirish mumkinmi */
++/** Google orqali kirish — DOIM O'CHIRILGAN (login olib tashlangan) */
+ export function isGoogleLoginEnabled(): boolean {
+-  return Boolean(
+-    (process.env.GOOGLE_CLIENT_ID ?? '').trim() && (process.env.GOOGLE_CLIENT_SECRET ?? '').trim(),
+-  );
++  return false;
+ }
+diff --git a/frontend/scripts/build-backend.mjs b/frontend/scripts/build-backend.mjs
+index 43c1021..0a8cb1f 100644
+--- a/frontend/scripts/build-backend.mjs
++++ b/frontend/scripts/build-backend.mjs
+@@ -51,7 +51,6 @@ const external = [
+   "puppeteer",
+   "bufferutil",
+   "utf-8-validate",
+-  "ws",
+ ];
+ 
+ await build({
+diff --git a/frontend/src/app/dashboard/layout.tsx b/frontend/src/app/dashboard/layout.tsx
+index b0a36b8..7787484 100644
+--- a/frontend/src/app/dashboard/layout.tsx
++++ b/frontend/src/app/dashboard/layout.tsx
+@@ -15,11 +15,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
+   const pathname = usePathname();
+   const [isMenuOpen, setIsMenuOpen] = useState(false);
+ 
+-  useEffect(() => {
+-    if (!isLoading && !isAuthenticated) {
+-      router.replace('/login');
+-    }
+-  }, [isAuthenticated, isLoading, router]);
++  // LOGIN OLIB TASHLANGAN: foydalanuvchi /login ga qaytarilmaydi.
++  // AuthContext mehmon sessiyasini avtomatik ochadi.
+ 
+   // Sahifa almashganda scroll'ni tepaga qaytarish (navigatsiya sezilishi uchun)
+   useEffect(() => {
+diff --git a/frontend/src/app/login/page.tsx b/frontend/src/app/login/page.tsx
+index 3e2fc07..a8032f8 100644
+--- a/frontend/src/app/login/page.tsx
++++ b/frontend/src/app/login/page.tsx
+@@ -38,6 +38,29 @@ export default function LoginPage() {
+     authApi.capabilities().then(setCaps);
+   }, []);
+ 
++  // LOGIN OLIB TASHLANGAN: sahifa ochilishi bilan mehmon sessiyasi avtomatik
++  useEffect(() => {
++    if (isLoading || isAuthenticated) return;
++    let cancelled = false;
++    (async () => {
++      try {
++        const token = await authApi.guestLogin();
++        if (!cancelled && token) {
++          setAccessToken(token);
++          window.location.replace('/dashboard');
++        }
++      } catch (error) {
++        if (!cancelled) {
++          const msg = error instanceof Error ? error.message : String(error);
++          setLoginError(`Avtomatik kirish amalga oshmadi — ${msg}`);
++        }
++      }
++    })();
++    return () => {
++      cancelled = true;
++    };
++  }, [isLoading, isAuthenticated]);
++
+   /** Mehmon sifatida kirish — Google sozlanmagan bo'lsa yagona yo'l */
+   const enterAsGuest = async () => {
+     setGuestLoading(true);
+@@ -158,44 +181,16 @@ export default function LoginPage() {
+                 {uz.login.desc}
+               </p>
+ 
+-              {/* Google button */}
+-              {caps && !caps.googleLogin ? (
+-                /* Google sozlanmagan — mehmon sifatida kirish */
+-                <motion.button
+-                  onClick={enterAsGuest}
+-                  disabled={guestLoading}
+-                  whileHover={guestLoading ? {} : { scale: 1.02, y: -1 }}
+-                  whileTap={guestLoading ? {} : { scale: 0.98 }}
+-                  className="mt-8 flex w-full cursor-pointer items-center justify-center gap-3 rounded-xl border-0 bg-white px-6 py-4 text-[15px] font-semibold text-[#191919] shadow-[0_10px_30px_rgba(255,255,255,0.10)] transition-shadow hover:shadow-[0_14px_36px_rgba(255,255,255,0.16)] disabled:cursor-not-allowed disabled:opacity-70"
+-                >
+-                  {guestLoading ? uz.common.loading : 'Kirish →'}
+-                </motion.button>
+-              ) : (
++              {/* Kirish — Google oynasi yo'q, mehmon sessiyasi avtomatik */}
+               <motion.button
+-                onClick={() => { setIsLoggingIn(true); login(); }}
+-                disabled={isLoggingIn}
+-                whileHover={isLoggingIn ? {} : { scale: 1.02, y: -1 }}
+-                whileTap={isLoggingIn ? {} : { scale: 0.98 }}
++                onClick={enterAsGuest}
++                disabled={guestLoading}
++                whileHover={guestLoading ? {} : { scale: 1.02, y: -1 }}
++                whileTap={guestLoading ? {} : { scale: 0.98 }}
+                 className="mt-8 flex w-full cursor-pointer items-center justify-center gap-3 rounded-xl border-0 bg-white px-6 py-4 text-[15px] font-semibold text-[#191919] shadow-[0_10px_30px_rgba(255,255,255,0.10)] transition-shadow hover:shadow-[0_14px_36px_rgba(255,255,255,0.16)] disabled:cursor-not-allowed disabled:opacity-70"
+               >
+-                {isLoggingIn ? (
+-                  <span className="flex items-center gap-2.5">
+-                    <span className="h-[18px] w-[18px] rounded-full border-2 border-[#d0d0d0] border-t-[#4285F4]" style={{ animation: 'spin 0.8s linear infinite' }} />
+-                    {uz.common.loading}
+-                  </span>
+-                ) : (
+-                  <>
+-                    <svg width="20" height="20" viewBox="0 0 24 24">
+-                      <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1z" fill="#4285F4" />
+-                      <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853" />
+-                      <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" fill="#FBBC05" />
+-                      <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" fill="#EA4335" />
+-                    </svg>
+-                    {uz.login.googleBtn} →
+-                  </>
+-                )}
++                {guestLoading ? uz.common.loading : `${uz.login.title} →`}
+               </motion.button>
+-              )}
+ 
+               {/* Remember me — login saqlashga ruxsat */}
+               <label className="mt-6 flex cursor-pointer items-start gap-3 rounded-xl border border-white/[0.04] bg-white/[0.02] px-4 py-3.5 transition-colors hover:border-white/[0.09]">
+diff --git a/frontend/src/context/AuthContext.tsx b/frontend/src/context/AuthContext.tsx
+index c95e771..5b13f20 100644
+--- a/frontend/src/context/AuthContext.tsx
++++ b/frontend/src/context/AuthContext.tsx
+@@ -85,8 +85,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
+     initAuth();
+   }, [refreshUser]);
+ 
+-  const login = useCallback(() => {
+-    window.location.href = authApi.getGoogleAuthUrl();
++  // LOGIN OLIB TASHLANGAN — Google o'rniga mehmon sessiyasi (avtomatik)
++  const login = useCallback(async () => {
++    try {
++      const token = await authApi.guestLogin();
++      if (token) {
++        setAccessToken(token);
++        window.location.href = '/dashboard';
++        return;
++      }
++    } catch {
++      // pastda reload
++    }
++    window.location.reload();
+   }, []);
+ 
+   const logout = useCallback(async () => {
+-- 
+2.39.5
+
