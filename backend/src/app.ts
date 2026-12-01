@@ -157,6 +157,7 @@ export function createApp(): Express {
         googleOAuth: has("GOOGLE_CLIENT_ID") && has("GOOGLE_CLIENT_SECRET"),
         googleClientId: has("GOOGLE_CLIENT_ID"),
         gemini: has("GEMINI_API_KEY"),
+        aiText: has("GEMINI_API_KEY") || has("GROQ_API_KEY"),
         groq: has("GROQ_API_KEY"),
         youtubeApiKey: has("YOUTUBE_API_KEY"),
         guestMode: process.env.GUEST_MODE === "true",

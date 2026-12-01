@@ -23,7 +23,10 @@ const youtubeOAuth = new YouTubeOAuth();
 const insightsService = new YouTubeInsightsService();
 
 const analysisGemini = new GeminiClient({
-  apiKey: process.env.GEMINI_API_KEY || "",
+  apiKey:
+    process.env.GEMINI_API_KEY ||
+    process.env.GROQ_API_KEY ||
+    "",
   model: process.env.MODEL || "gemini-2.5-flash",
 });
 
@@ -608,10 +611,11 @@ export class YouTubeController {
         return;
       }
 
-      if (!process.env.GEMINI_API_KEY) {
+      if (!process.env.GEMINI_API_KEY && !process.env.GROQ_API_KEY) {
         res.status(500).json({
           success: false,
-          message: "AI service is not configured. Please set GEMINI_API_KEY.",
+          message:
+            "AI kaliti yo'q. GEMINI_API_KEY (aistudio.google.com/apikey) yoki bepul GROQ_API_KEY (console.groq.com/keys) qo'shing.",
         });
         return;
       }
@@ -756,11 +760,16 @@ export class YouTubeController {
       const uid = String(user.id ?? user.userId ?? "anonymous");
       const data = TranscriptAnalysisSchema.parse(req.body);
 
-      const geminiKey = settingsService.resolveSecret(uid, "geminiKey");
+      const geminiKey =
+        settingsService.resolveSecret(uid, "geminiKey") ||
+        process.env.GEMINI_API_KEY ||
+        process.env.GROQ_API_KEY ||
+        "";
       if (!geminiKey) {
         res.status(400).json({
           success: false,
-          message: "AI kaliti (Gemini) kiritilmagan. Sozlamalar → Ulanishlar bo'limida qo'shing.",
+          message:
+            "AI kaliti kiritilmagan. Sozlamalar → Ulanishlar: Gemini yoki bepul Groq (console.groq.com/keys).",
         });
         return;
       }

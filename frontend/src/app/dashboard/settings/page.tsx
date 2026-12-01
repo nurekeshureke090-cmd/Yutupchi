@@ -28,7 +28,7 @@ const YELLOW = ACCENTS.violet;
 type Tab = 'general' | 'connections' | 'models';
 
 const CONNECTIONS: Array<{
-  key: 'openrouter' | 'googleFlow' | 'unlimitedVeo' | 'nurVoice' | 'pixels' | 'youtubeApiKey' | 'geminiKey' | 'googleClientId';
+  key: 'openrouter' | 'googleFlow' | 'unlimitedVeo' | 'nurVoice' | 'pixels' | 'youtubeApiKey' | 'geminiKey' | 'groqKey' | 'googleClientId';
   name: string;
   desc: string;
 }> = [
@@ -37,7 +37,16 @@ const CONNECTIONS: Array<{
   { key: 'unlimitedVeo', name: 'Unlimited Veo', desc: 'Video generatsiyasi (tarifga bog\'liq).' },
   { key: 'nurVoice', name: 'NurVoice', desc: 'O\'zining ovoz generatori. Sotib olinganda hamma narsa birga keladi, alohida ovoz xizmati kerak emas.' },
   { key: 'youtubeApiKey', name: 'YouTube Data API v3', desc: 'Kanal tahlili: videolar, statistika, taglar, outlierlar (Google Cloud → YouTube Data API v3 kaliti).' },
-  { key: 'geminiKey', name: 'Gemini (AI)', desc: 'Transkript tahlili va ssenariy yozish (Google AI Studio kaliti).' },
+  {
+    key: 'geminiKey',
+    name: 'Gemini (AI) — rasm + matn',
+    desc: "Ssenariy, tahlil va RASM generatsiyasi. Bepul kalit: aistudio.google.com/apikey (karta talab qilinmaydi). Rasm chizish uchun shu kalit shart.",
+  },
+  {
+    key: 'groqKey',
+    name: 'Groq (bepul) — matn zaxirasi',
+    desc: "Gemini kvotasi tugasa yoki umuman bo'lmasa matn vazifalari shu yerda bajariladi. Bepul kalit: console.groq.com/keys. Rasm chizmaydi.",
+  },
   {
     key: 'googleClientId',
     name: 'Google OAuth Client ID',

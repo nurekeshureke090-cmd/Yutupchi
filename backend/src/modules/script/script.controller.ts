@@ -152,12 +152,16 @@ export class ScriptController {
       const data = WizardScriptSchema.parse(req.body);
 
       const apiKey =
-        settingsService.resolveSecret(uid, 'geminiKey') || process.env.GEMINI_API_KEY || '';
+        settingsService.resolveSecret(uid, 'geminiKey') ||
+        process.env.GEMINI_API_KEY ||
+        process.env.GROQ_API_KEY ||
+        '';
       if (!apiKey) {
         res.status(400).json({
           success: false,
           message:
-            "AI kaliti (Gemini) kiritilmagan. Sozlamalar → Ulanishlar bo'limida qo'shing.",
+            "AI kaliti kiritilmagan. Sozlamalar → Ulanishlar: Gemini (aistudio.google.com/apikey) " +
+            "yoki bepul Groq (console.groq.com/keys).",
         });
         return;
       }

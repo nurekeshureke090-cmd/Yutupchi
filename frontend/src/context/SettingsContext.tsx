@@ -1,7 +1,8 @@
 'use client';
 
-import { createContext, useContext, useEffect, useMemo, useState, useCallback, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useCallback, type ReactNode } from 'react';
 import { parseLicenseKey, PLAN_SERVICES, type LicensePlan, type LicenseInfo } from '@/lib/license';
+import { settingsApi } from '@/lib/api';
 
 export type AppLanguage = 'uz' | 'ru' | 'en';
 export type AppTheme = 'dark' | 'light' | 'system';
@@ -31,6 +32,8 @@ export interface ApiKeys {
   youtubeApiKey: string;
   /** Gemini (AI) kaliti — transkript tahlili uchun */
   geminiKey: string;
+  /** Groq (bepul) kaliti — Gemini ishlamasa matn vazifalari uchun zaxira */
+  groqKey: string;
   /** Google OAuth client ID (youtube ulash uchun; secret brauzerga tushmaydi) */
   googleClientId: string;
 }
@@ -98,6 +101,7 @@ const DEFAULTS: Persisted = {
     pixels: '',
     youtubeApiKey: '',
     geminiKey: '',
+    groqKey: '',
     googleClientId: '',
   },
   voices: [],
@@ -176,6 +180,37 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const setMusicFileName = useCallback((musicFileName: string) => setState((s) => ({ ...s, musicFileName })), []);
   const setMusicEnabled = useCallback((musicEnabled: boolean) => setState((s) => ({ ...s, musicEnabled })), []);
   const setSubscribeReminder = useCallback((subscribeReminder: boolean) => setState((s) => ({ ...s, subscribeReminder })), []);
+
+  /**
+   * API kalitlarni serverga avtomatik uzatish.
+   *
+   * Kalitlar localStorage'da saqlanadi, lekin AI qadamlar (ssenariy, tahlil, kanal
+   * analizi) SERVERDA bajariladi — server esa kalitni `/settings` orqali oladi
+   * (AES-256-GCM bilan shifrlanadi). Ilgari kalit faqat brauzerda qolib ketardi va
+   * server "kalit yo'q" deb javob berardi.
+   */
+  const syncedRef = useRef<string>('');
+  useEffect(() => {
+    const gemini = state.apiKeys.geminiKey.trim();
+    const groq = state.apiKeys.groqKey.trim();
+    if (!gemini && !groq) return;
+
+    const fingerprint = `${gemini}|${groq}`;
+    if (syncedRef.current === fingerprint) return;
+
+    const timer = setTimeout(() => {
+      syncedRef.current = fingerprint;
+      // `geminiKey` — serverdagi umumiy AI kaliti (Gemini yoki Groq bo'lishi mumkin)
+      settingsApi
+        .update({ secrets: { geminiKey: gemini || groq } as never })
+        .catch(() => {
+          // serverga yozilmasa ham UI ishlashda davom etadi (keyingi o'zgarishda qayta urinadi)
+          syncedRef.current = '';
+        });
+    }, 800);
+
+    return () => clearTimeout(timer);
+  }, [state.apiKeys.geminiKey, state.apiKeys.groqKey]);
 
   const license = useMemo(() => parseLicenseKey(state.licenseKey), [state.licenseKey]);
   const isLicensed = license.valid;

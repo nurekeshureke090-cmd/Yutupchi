@@ -2,6 +2,112 @@ import { logger } from '../../utils/logger.js';
 import { GoogleGenAI } from '@google/genai';
 import { generateImageWithFallback } from '../model-settings/model-settings.core.js';
 
+/**
+ * Matn (LLM) uchun bepul zaxira: Groq.
+ *
+ * Gemini kaliti yo'q bo'lsa yoki kvota/limit tugasa (429), matn vazifalari
+ * Groq'ning bepul modeli bilan bajariladi. Rasm generatsiyasi faqat Gemini'da
+ * qoladi (Groq rasm chizmaydi) — u holda tushunarli xato qaytariladi.
+ *
+ * Kalit: console.groq.com/keys → GROQ_API_KEY (yoki Sozlamalar → Groq).
+ */
+const GROQ_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
+const GROQ_DEFAULT_MODEL = 'llama-3.3-70b-versatile';
+
+function groqKey(): string {
+  return (process.env.GROQ_API_KEY ?? '').trim();
+}
+
+function groqModel(): string {
+  return (process.env.GROQ_MODEL ?? '').trim() || GROQ_DEFAULT_MODEL;
+}
+
+/** Gemini kaliti yo'q / kvota tugagan bo'lsa Groq'ga tushish kerakmi? */
+function shouldFallbackToGroq(error: unknown): boolean {
+  if (!groqKey()) return false;
+  const msg = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  return (
+    msg.includes('gemini_api_key') ||
+    msg.includes('api key') ||
+    msg.includes('api_key') ||
+    msg.includes('quota') ||
+    msg.includes('rate limit') ||
+    msg.includes('resource_exhausted') ||
+    msg.includes('429') ||
+    msg.includes('permission denied') ||
+    msg.includes('unauthenticated') ||
+    msg.includes('not configured')
+  );
+}
+
+async function groqGenerate(
+  systemPrompt: string,
+  userPrompt: string,
+  options: { temperature?: number; maxOutputTokens?: number; topP?: number } = {},
+): Promise<GenerateResponse> {
+  let res: Response;
+  try {
+    res = await fetch(GROQ_ENDPOINT, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${groqKey()}`,
+    },
+    body: JSON.stringify({
+      model: groqModel(),
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+      temperature: options.temperature ?? 0.7,
+      top_p: options.topP ?? 0.95,
+      max_tokens: options.maxOutputTokens ?? 4096,
+    }),
+    });
+  } catch (err) {
+    throw new Error(
+      `Groq'ga ulanib bo'lmadi (${err instanceof Error ? err.message : String(err)}). ` +
+        "Internet/chegara yoki GROQ_API_KEY ni tekshiring.",
+    );
+  }
+
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`Groq API ${res.status}: ${body.slice(0, 200)}`);
+  }
+
+  const json = (await res.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+    usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+  };
+
+  const text = json.choices?.[0]?.message?.content ?? '';
+  if (!text) throw new Error('Groq bo\'sh javob qaytardi');
+
+  logger.info('Groq API call successful (fallback)', {
+    model: groqModel(),
+    tokens: json.usage?.total_tokens ?? 0,
+  });
+
+  return {
+    text,
+    usage: {
+      promptTokens: json.usage?.prompt_tokens ?? 0,
+      candidatesTokens: json.usage?.completion_tokens ?? 0,
+      totalTokens: json.usage?.total_tokens ?? 0,
+    },
+  };
+}
+
+/** Qaysi provayder ishlatilmoqda (UI/diagnostika uchun) */
+export function aiProviders(): { gemini: boolean; groq: boolean; groqModel: string } {
+  return {
+    gemini: Boolean((process.env.GEMINI_API_KEY ?? '').trim()),
+    groq: Boolean(groqKey()),
+    groqModel: groqModel(),
+  };
+}
+
 export interface GeminiConfig {
   apiKey: string;
   model: string;
@@ -80,7 +186,8 @@ export class GeminiClient {
   private ensureConfigured(): void {
     if (!this.configured) {
       throw new Error(
-        'GEMINI_API_KEY sozlanmagan. backend/.env ichiga kalitingizni qo\'shing (aistudio.google.com).'
+        'GEMINI_API_KEY sozlanmagan. backend/.env ichiga kalitingizni qo\'shing (aistudio.google.com). ' +
+          'Muqobil: GROQ_API_KEY (console.groq.com/keys — bepul).'
       );
     }
   }
@@ -139,6 +246,19 @@ export class GeminiClient {
       };
     } catch (error) {
       const responseTime = Date.now() - startTime;
+
+      // Gemini ishlamasa (kalit yo'q, kvota tugagan) — bepul Groq zaxirasi
+      if (shouldFallbackToGroq(error)) {
+        logger.warn('Gemini ishlamadi — Groq zaxirasiga o\'tildi', {
+          reason: error instanceof Error ? error.message.slice(0, 160) : String(error),
+          responseTime,
+        });
+        return groqGenerate(systemPrompt, userPrompt, {
+          temperature: (options as GenerateOptions).temperature,
+          maxOutputTokens: (options as GenerateOptions).maxOutputTokens,
+          topP: (options as GenerateOptions).topP,
+        });
+      }
 
       if (error instanceof Error) {
         logger.error('Gemini client error:', {
@@ -219,6 +339,14 @@ export class GeminiClient {
       };
     } catch (error) {
       const responseTime = Date.now() - startTime;
+
+      // Rasmni Groq chizmaydi — kalit yo'q bo'lsa aniq va tushunarli xabar
+      if (shouldFallbackToGroq(error) || !(process.env.GEMINI_API_KEY ?? '').trim()) {
+        throw new Error(
+          "Rasm generatsiyasi uchun Gemini kaliti kerak (GEMINI_API_KEY). Groq bepul faqat matn yozadi — rasm chizmaydi. " +
+            "Bepul Gemini kalit: aistudio.google.com/apikey",
+        );
+      }
 
       if (error instanceof Error) {
         logger.error('Image generation error:', {
