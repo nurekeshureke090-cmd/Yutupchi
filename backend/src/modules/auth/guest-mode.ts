@@ -1,30 +1,33 @@
 /**
- * Kirish siyosati — Google OAuth OLIB TASHLANGAN.
+ * Mehmon rejimi qachon yoqilgan.
  *
- * Ilovaga faqat mehmon sessiyasi orqali kiriladi (Google oynasi yo'q).
- * Google client kalitlari endi faqat YouTube kanalini ulash uchun ishlatiladi
- * (u login emas, ruxsat berish — youtube.oauth.ts).
+ * Ikki holat:
+ *   1. GUEST_MODE=true — ochiq yoqilgan
+ *   2. Google OAuth sozlanmagan — u holda kirishning boshqa yo'li yo'q,
+ *      shuning uchun mehmon rejimi o'zi yoqiladi
  *
- * GUEST_MODE=false qo'yilsa mehmon kirishi ham yopiladi (ehtiyot uchun).
+ * Ikkinchisi muhim: Google kalitlarisiz deploy qilinganda, GUEST_MODE
+ * qo'yish unutilsa, foydalanuvchi ishlamaydigan Google tugmasiga qarab
+ * qolardi va ilovaga umuman kira olmasdi.
+ *
+ * Ochiq o'chirish uchun GUEST_MODE=false.
  */
 export function isGuestModeEnabled(): boolean {
   const flag = (process.env.GUEST_MODE ?? '').trim().toLowerCase();
+
+  if (flag === 'true') return true;
   if (flag === 'false') return false;
-  return true;
+
+  // Sozlanmagan — Google bor-yo'qligiga qarab hal qilamiz
+  const googleConfigured = Boolean(
+    (process.env.GOOGLE_CLIENT_ID ?? '').trim() && (process.env.GOOGLE_CLIENT_SECRET ?? '').trim(),
+  );
+
+  return !googleConfigured;
 }
 
-/**
- * Google orqali kirish — DOIM O'CHIRILGAN.
- *
- * Funksiya kodning boshqa joylarida chaqiriladi, shuning uchun saqlab qolindi,
- * lekin har doim false qaytaradi: login sahifasida Google tugmasi chiqmaydi.
- */
+/** Google orqali kirish mumkinmi */
 export function isGoogleLoginEnabled(): boolean {
-  return false;
-}
-
-/** YouTube kanalini ulash uchun Google kalitlari bormi (login emas) */
-export function isYouTubeOAuthConfigured(): boolean {
   return Boolean(
     (process.env.GOOGLE_CLIENT_ID ?? '').trim() && (process.env.GOOGLE_CLIENT_SECRET ?? '').trim(),
   );

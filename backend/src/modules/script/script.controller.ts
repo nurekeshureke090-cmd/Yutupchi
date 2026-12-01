@@ -160,7 +160,7 @@ export class ScriptController {
       // Kalit bo'lmasa ham davom etamiz: GeminiClient bepul zaxiraga (Pollinations)
       // o'zi tushadi — foydalanuvchi karta/ro'yxatdan o'tishsiz ishlata oladi.
       if (!apiKey) {
-        logger.info('Wizard: kalit yo\'q — bepul AI zaxirasi ishlatiladi');
+        logger.info("Wizard: kalit yo'q — bepul AI zaxirasi ishlatiladi");
       }
 
       const gemini = new GeminiClient({

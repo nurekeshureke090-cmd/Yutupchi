@@ -94,12 +94,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const token = await authApi.guestLogin();
     if (token) {
       setAccessToken(token);
+      await refreshUser();
       window.location.href = '/dashboard';
-      return;
     }
-    // LOGIN OLIB TASHLANGAN — hech qayerga yo'naltirmaymiz, o'rniga qayta urinamiz
-    window.location.reload();
-  }, []);
+  }, [refreshUser]);
 
   const logout = useCallback(async () => {
     try {

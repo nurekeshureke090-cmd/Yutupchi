@@ -117,7 +117,7 @@ export class ImageController {
         return;
       }
 
-      const result = imageService.generatePrompts({
+      const result = await imageService.generatePrompts({
         script: validatedData.script,
         research: validatedData.research,
         analysis: validatedData.analysis,

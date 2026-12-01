@@ -12,17 +12,19 @@ import { authApi } from '@/lib/api';
 import { logClientError } from '@/lib/clientErrorLogger';
 
 const LOGIN_ERRORS: Record<string, string> = {
-  authentication_failed: "Kirish amalga oshmadi. Qayta urinib ko'ring.",
+  access_denied:
+    'Google ruxsat bermadi (403 access_denied). Ilova hozir "Testing" rejimida — Google Cloud Console\'da ilovani "Publish" qiling yoki hisobingizni Test users\'ga qo\'shing.',
+  authentication_failed: 'Autentifikatsiya amalga oshmadi. Qayta urinib ko\'ring.',
 };
 
 export default function LoginPage() {
-  const { isAuthenticated, isLoading } = useAuth();
+  const { login, isAuthenticated, isLoading } = useAuth();
   const router = useRouter();
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [remember, setRemember] = useState(true);
   const [loginError, setLoginError] = useState('');
+  // Server qaysi kirish usullarini qo'llab-quvvatlaydi
   const [guestLoading, setGuestLoading] = useState(false);
-  const [caps, setCaps] = useState<{ guestMode: boolean; googleLogin: boolean } | null>(null);
 
   // Mehmon rejimida sessiya avtomatik ochiladi — bu sahifa ko'rsatilmaydi
   useEffect(() => {
@@ -31,33 +33,21 @@ export default function LoginPage() {
     }
   }, [isLoading, isAuthenticated, router]);
 
-  useEffect(() => {
-    authApi.capabilities().then(setCaps);
-  }, []);
-
-  // LOGIN OLIB TASHLANGAN: sahifa ochilishi bilan mehmon sessiyasi avtomatik
-  // ochiladi va foydalanuvchi to'g'ridan-to'g'ri dashboard'ga o'tadi.
-  useEffect(() => {
-    if (isLoading || isAuthenticated) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const token = await authApi.guestLogin();
-        if (!cancelled && token) {
-          setAccessToken(token);
-          window.location.replace('/dashboard');
-        }
-      } catch (error) {
-        if (!cancelled) {
-          const msg = error instanceof Error ? error.message : String(error);
-          setLoginError(`Avtomatik kirish amalga oshmadi — ${msg}`);
-        }
+  /** Kirish — Google OLIB TASHLANGAN, yagona yo'l: mehmon sessiyasi */
+  const enterAsGuest = async () => {
+    setGuestLoading(true);
+    try {
+      const token = await authApi.guestLogin();
+      if (token) {
+        setAccessToken(token);
+        window.location.href = '/dashboard';
+        return;
       }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [isLoading, isAuthenticated]);
+      setLoginError("Mehmon rejimi o'chirilgan. Serverda GUEST_MODE=true qiling.");
+    } finally {
+      setGuestLoading(false);
+    }
+  };
 
   useEffect(() => {
     try {
@@ -71,27 +61,6 @@ export default function LoginPage() {
       // ignore
     }
   }, []);
-
-  /** Kirish — Google OAuth olib tashlangan, yagona yo'l mehmon sessiyasi */
-  const enterAsGuest = async () => {
-    setGuestLoading(true);
-    setLoginError('');
-    try {
-      const token = await authApi.guestLogin();
-      if (token) {
-        setAccessToken(token);
-        window.location.href = '/dashboard';
-        return;
-      }
-      setLoginError("Kirish amalga oshmadi: server token qaytarmadi. Qayta urinib ko'ring.");
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      setLoginError(`Kirish amalga oshmadi — ${msg}`);
-      logClientError(`Guest login failed: ${msg}`, { level: 'error' });
-    } finally {
-      setGuestLoading(false);
-    }
-  };
 
   const handleRemember = (checked: boolean) => {
     setRemember(checked);
@@ -184,15 +153,15 @@ export default function LoginPage() {
                 {uz.login.desc}
               </p>
 
-              {/* Kirish — Google oynasi yo'q, faqat mehmon sessiyasi */}
+              {/* LOGIN OLIB TASHLANGAN — faqat 'Kirish' tugmasi (mehmon sessiyasi) */}
               <motion.button
-                onClick={enterAsGuest}
-                disabled={guestLoading || (caps !== null && !caps.guestMode)}
-                whileHover={guestLoading ? {} : { scale: 1.02, y: -1 }}
-                whileTap={guestLoading ? {} : { scale: 0.98 }}
-                className="mt-8 flex w-full cursor-pointer items-center justify-center gap-3 rounded-xl border-0 bg-white px-6 py-4 text-[15px] font-semibold text-[#191919] shadow-[0_10px_30px_rgba(255,255,255,0.10)] transition-shadow hover:shadow-[0_14px_36px_rgba(255,255,255,0.16)] disabled:cursor-not-allowed disabled:opacity-70"
-              >
-                {guestLoading ? uz.common.loading : `${uz.login.title} →`}
+                  onClick={enterAsGuest}
+                  disabled={guestLoading}
+                  whileHover={guestLoading ? {} : { scale: 1.02, y: -1 }}
+                  whileTap={guestLoading ? {} : { scale: 0.98 }}
+                  className="mt-8 flex w-full cursor-pointer items-center justify-center gap-3 rounded-xl border-0 bg-white px-6 py-4 text-[15px] font-semibold text-[#191919] shadow-[0_10px_30px_rgba(255,255,255,0.10)] transition-shadow hover:shadow-[0_14px_36px_rgba(255,255,255,0.16)] disabled:cursor-not-allowed disabled:opacity-70"
+                >
+                  {guestLoading ? uz.common.loading : 'Kirish →'}
               </motion.button>
 
               {/* Remember me — login saqlashga ruxsat */}

@@ -289,29 +289,30 @@ async function doRefreshToken(): Promise<boolean> {
 
 // ===== Auth API =====
 export const authApi = {
-  /** @deprecated Google login olib tashlangan — login() mehmon sessiyasini ochadi */
   getGoogleAuthUrl(): string {
     return `${API_BASE}/auth/google`;
   },
 
-  /** Server qaysi kirish usullarini qo'llab-quvvatlaydi (mehmon / Google) */
+  async getMe(): Promise<User> {
+    return apiFetch<User>('/auth/me');
+  },
+
+  /**
+   * Server imkoniyatlari: qaysi kirish usullari yoqilgan, qaysi kalitlar bor.
+   * Login sahifasi shunga qarab Google tugmasini ko'rsatadi yoki yashiradi.
+   */
   async capabilities(): Promise<{ guestMode: boolean; googleLogin: boolean } | null> {
     try {
-      const res = await fetch(`${API_BASE}/capabilities`, { credentials: 'include' });
+      const res = await fetch(`${EXPRESS_BASE}/capabilities`, { credentials: 'include' });
       if (!res.ok) return null;
       const json = await res.json();
-      const data = json?.data ?? json;
       return {
-        guestMode: Boolean(data?.guestMode),
-        googleLogin: Boolean(data?.googleLogin),
+        guestMode: Boolean(json?.data?.guestMode),
+        googleLogin: Boolean(json?.data?.googleLogin ?? json?.data?.googleOAuth),
       };
     } catch {
       return null;
     }
-  },
-
-  async getMe(): Promise<User> {
-    return apiFetch<User>('/auth/me');
   },
 
   /**
@@ -320,37 +321,18 @@ export const authApi = {
    * Rejim yoqilganini faqat server biladi, frontendda sozlama kerak emas.
    */
   async guestLogin(): Promise<string | null> {
-    // Xato sababini yuqoriga uzatamiz — login sahifasida "nima bo'ldi" ko'rinadi.
-    // Avval qisqa timeout (proxy sovuq bo'lsa kutib qolmasin), keyin to'liq.
-    for (const timeoutMs of [12_000, 60_000]) {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
-      try {
-        const res = await fetch(`${API_BASE}/auth/guest`, {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
-          body: '{}',
-        });
-        const text = await res.text();
-        if (!res.ok) {
-          throw new Error(`Server ${res.status}: ${text.slice(0, 120)}`);
-        }
-        const json = JSON.parse(text);
-        const token = json?.data?.accessToken ?? null;
-        if (!token) throw new Error('Server token qaytarmadi');
-        return token;
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        // Timeout bo'lsa — uzunroq kutish bilan yana bir marta
-        if (msg.includes('abort') && timeoutMs === 12_000) continue;
-        throw new Error(msg);
-      } finally {
-        clearTimeout(timer);
-      }
+    try {
+      const res = await fetch(`${API_BASE}/auth/guest`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+      });
+      if (!res.ok) return null;
+      const json = await res.json();
+      return json?.data?.accessToken ?? null;
+    } catch {
+      return null;
     }
-    return null;
   },
 
   async logout(): Promise<void> {
@@ -363,6 +345,42 @@ export const authApi = {
 export const youtubeApi = {
   async getConnectUrl(): Promise<{ authUrl: string; state: string }> {
     return apiFetch('/youtube/connect');
+  },
+
+  /**
+   * Yuklangan videoga oblojka qo'yish.
+   *
+   * Oblojka qo'yilmasligi video yuklanishini bekor qilmaydi (masalan kanal
+   * tasdiqlanmagan bo'lsa Google rad etadi), shuning uchun xato tashlamaydi —
+   * natijani qaytaradi va chaqiruvchi foydalanuvchiga aytadi.
+   */
+  async setThumbnail(
+    videoId: string,
+    imageUrl: string,
+  ): Promise<{ success: boolean; message?: string }> {
+    try {
+      const res = await fetch(`${PROXY_BASE}/youtube/thumbnail`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: (() => {
+          const h: Record<string, string> = { 'Content-Type': 'application/json' };
+          const token = getAccessToken();
+          if (token) h['Authorization'] = `Bearer ${token}`;
+          return h;
+        })(),
+        body: JSON.stringify({ videoId, imageUrl }),
+      });
+      const json = await res.json().catch(() => null);
+      return {
+        success: Boolean(json?.success),
+        message: json?.message,
+      };
+    } catch (err) {
+      return {
+        success: false,
+        message: err instanceof Error ? err.message : 'Oblojka yuborilmadi',
+      };
+    }
   },
 
   async getChannel(): Promise<YouTubeChannel> {
@@ -432,6 +450,10 @@ export const youtubeApi = {
    * Kanal tahlili (ID / @handle / havola).
    * Kalit bo'lsa — brauzerdan to'g'ridan-to'g'ri YouTube Data API v3 (backend shart emas),
    * aks holda backend `/youtube/insights` (server kaliti bilan).
+   */
+  /**
+   * Nisha radari — qizib turgan, raqobati kam mavzularni topadi.
+   * seeds berilmasa kanalning o'z kalit so'zlaridan olinadi.
    */
   async radar(
     params: { seeds?: string[]; channel?: string; days?: number },

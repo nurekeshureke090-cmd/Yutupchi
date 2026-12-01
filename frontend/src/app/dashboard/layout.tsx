@@ -15,7 +15,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [isMenuOpen, setIsMenuOpen] = useState(false);
 
   // LOGIN OLIB TASHLANGAN: foydalanuvchi hech qachon /login ga qaytarilmaydi.
-  // AuthContext tomonidan mehmon sessiyasi avtomatik ochiladi (parol/kalit yo'q).
+  // Sessiya bo'lmasa AuthContext o'zi mehmon sessiyasini ochadi (GUEST_MODE).
 
   // Sahifa almashganda scroll'ni tepaga qaytarish (navigatsiya sezilishi uchun)
   useEffect(() => {

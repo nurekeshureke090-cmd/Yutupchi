@@ -85,6 +85,44 @@ router.post('/analyze-transcript', authenticate, youtubeController.analyzeTransc
 
 /**
  * @swagger
+ * /youtube/retention:
+ *   post:
+ *     summary: Video retention tahlili — tomoshabinlar qayerda chiqib ketadi va nega
+ *     tags: [YouTube]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Retention egri chizig'i, tushish nuqtalari va AI xulosasi
+ *       400:
+ *         description: Video topilmadi yoki ma'lumot yetarli emas
+ */
+router.post('/retention', authenticate, youtubeController.videoRetention);
+
+/**
+ * @swagger
+ * /youtube/thumbnail:
+ *   post:
+ *     summary: Yuklangan videoga oblojka qo'yish
+ *     tags: [YouTube]
+ *     security:
+ *       - bearerAuth: []
+ */
+router.post('/thumbnail', authenticate, youtubeController.setVideoThumbnail);
+
+/**
+ * @swagger
+ * /youtube/radar:
+ *   post:
+ *     summary: Qizib turgan nishalarni topish (raqobat kam, tezlik yuqori)
+ *     tags: [YouTube]
+ *     security:
+ *       - bearerAuth: []
+ */
+router.post('/radar', authenticate, youtubeController.nicheRadar);
+
+/**
+ * @swagger
  * /youtube/callback:
  *   get:
  *     summary: YouTube OAuth callback
@@ -283,16 +321,5 @@ router.post('/analytics', authenticate, youtubeController.getAnalytics);
  *         description: No YouTube account connected
  */
 router.post('/disconnect', authenticate, youtubeController.disconnect);
-
-/**
- * @swagger
- * /youtube/radar:
- *   post:
- *     summary: Qizib turgan nishalarni topish (raqobat kam, tezlik yuqori)
- *     tags: [YouTube]
- *     security:
- *       - bearerAuth: []
- */
-router.post('/radar', authenticate, youtubeController.nicheRadar);
 
 export default router;

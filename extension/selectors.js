@@ -6,6 +6,49 @@
  * avtomatik topib bosadi.
  */
 
+/**
+ * Flow sozlamalari — kengaytma generatsiyadan oldin shularni qo'yadi.
+ *
+ * modelMatch: model nomi matn bo'yicha qidiriladi (obfuscated class
+ * nomlaridan ancha barqaror). Birinchi mos kelgani tanlanadi, shuning
+ * uchun "lite" avvalroq turadi — u kredit yemaydi.
+ */
+const FLOW_CONFIG = {
+  modelMatch: ['nano banana lite', 'nano banana'],
+  outputsPerPrompt: 20,
+  /** Bir to'plamda nechta rasm so'raladi */
+  batchSize: 20,
+  /** Limit tugaganda Flow shu songa tushishi taklif qilinadi */
+  fallbackBatchSize: 8,
+};
+
+/**
+ * Flow tasdiq so'raganda ishlatiladigan iboralar.
+ *
+ * Limit tugaganda Flow o'zi "8 tadan davom etaymi?" deb so'raydi va
+ * "ha" deyish kifoya. Shuni tanimasa kengaytma ko'r-ko'rona "continue"
+ * yuborib, savolga javob bermay qolardi.
+ */
+const QUESTION_PHRASES = [
+  'continue with',
+  'shall i continue',
+  'should i continue',
+  'would you like me to continue',
+  'do you want me to continue',
+  'let me know if',
+  'confirm',
+  'proceed with',
+  'smaller batch',
+  'reduced batch',
+  'davom etay',
+  'davom ettiray',
+  'продолжить',
+  'продолжать',
+];
+
+/** Tasdiq javobi */
+const AFFIRMATIVE_REPLY = 'yes, continue';
+
 const FLOW_SELECTORS = {
   /** Bosh sahifadagi "+ Новый проект" / "+ New project" tugmasi */
   newProjectButton: [
@@ -75,6 +118,35 @@ const FLOW_SELECTORS = {
     '[class*="spinner" i]',
   ],
 
+  /**
+   * Generatsiya sozlamalari tugmasi (model va chiqish soni shu yerda).
+   * Flow'da bu odatda prompt maydoni yonidagi sozlama/tishli tugma.
+   */
+  settingsButton: [
+    'button[aria-label*="setting" i]',
+    'button[aria-label*="option" i]',
+    'button[aria-label*="model" i]',
+    'button[aria-label*="sozlama" i]',
+    '[role="button"][aria-haspopup="true"]',
+  ],
+
+  /** Model tanlash ro'yxati ochilgandan keyingi variantlar */
+  menuOption: [
+    '[role="option"]',
+    '[role="menuitem"]',
+    '[role="menuitemradio"]',
+    'li[tabindex]',
+    'button[role="radio"]',
+  ],
+
+  /** Chiqish soni (nechta rasm) boshqaruvi */
+  outputsControl: [
+    'input[type="number"]',
+    '[role="spinbutton"]',
+    'select',
+    '[role="combobox"]',
+  ],
+
   /** Model / rejim tanlash (image vs video) */
   modeSelector: [
     'button[aria-label*="model" i]',
@@ -142,7 +214,25 @@ const FAILURE_PHRASES = [
 ];
 
 if (typeof self !== 'undefined') {
+  // flow-agent.js shu nom ostidan o'qiydi — alohida qiymatlar emas,
+  // bitta obyekt. Ilgari faqat alohida qiymatlar berilgani uchun agent
+  // yuklanishdayoq yiqilardi.
+  self.__nurautoFlow = {
+    FLOW_SELECTORS,
+    FLOW_CONFIG,
+    QUESTION_PHRASES,
+    AFFIRMATIVE_REPLY,
+    NEW_PROJECT_PHRASES,
+    SUBMIT_BUTTON_PHRASES,
+    RATE_LIMIT_PHRASES,
+    FAILURE_PHRASES,
+  };
+
+  // Orqaga moslik
   self.FLOW_SELECTORS = FLOW_SELECTORS;
+  self.FLOW_CONFIG = FLOW_CONFIG;
+  self.QUESTION_PHRASES = QUESTION_PHRASES;
+  self.AFFIRMATIVE_REPLY = AFFIRMATIVE_REPLY;
   self.NEW_PROJECT_PHRASES = NEW_PROJECT_PHRASES;
   self.SUBMIT_BUTTON_PHRASES = SUBMIT_BUTTON_PHRASES;
   self.RATE_LIMIT_PHRASES = RATE_LIMIT_PHRASES;

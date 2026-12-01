@@ -500,6 +500,7 @@ export interface WizardScript {
   channelNotes: string[];
 }
 
+/** Nisha radari — qizib turgan mavzular */
 export interface RadarVideo {
   videoId: string;
   title: string;

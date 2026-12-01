@@ -69,6 +69,3 @@ __pycache__/
 venv/
 env/
 .streamlit/secrets.toml
-
-# Runtime foydalanuvchi sozlamalari (test/ish paytida paydo bo'ladi)
-frontend/data/

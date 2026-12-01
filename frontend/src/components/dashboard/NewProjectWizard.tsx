@@ -375,8 +375,7 @@ export default function NewProjectWizard({ open, onClose, onCreated }: Props) {
                       </button>
                     </div>
                     <p className="text-[11px] text-[var(--text-tertiary)]">
-                      Tahlil uchun YouTube kanalingiz ulangan bo&apos;lishi kerak. AI kaliti shart emas —
-                      bepul zaxira avtomatik ishlaydi (kalit qo&apos;shsangiz sifati oshadi).
+                      Tahlil uchun YouTube kanal ulangan bo&apos;lishi va AI kaliti (GEMINI_API_KEY) sozlangan bo&apos;lishi kerak.
                     </p>
                   </div>
                 )}

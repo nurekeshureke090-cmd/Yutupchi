@@ -8,6 +8,7 @@ const authController = new AuthController();
 /**
  * Google orqali KIRISH olib tashlangan.
  * Eski havolalar/osib qolgan tugmalar uchun aniq javob qaytaramiz.
+ * (YouTube kanalini ULASH — bu login emas, u youtube.oauth.ts da qoladi.)
  */
 const googleRemoved: RequestHandler = (_req, res) => {
   res.status(410).json({
@@ -33,27 +34,25 @@ const googleRemoved: RequestHandler = (_req, res) => {
  *       302:
  *         description: Redirect to Google login
  */
-/**
- * @swagger
- * /auth/google:
- *   get:
- *     summary: Olib tashlangan (410 Gone)
- *     tags: [Auth]
- *     responses:
- *       410:
- *         description: Google orqali kirish olib tashlangan
- */
 router.get('/google', googleRemoved);
 
 /**
  * @swagger
  * /auth/google/callback:
  *   get:
- *     summary: Olib tashlangan (410 Gone)
+ *     summary: Google OAuth callback
  *     tags: [Auth]
+ *     parameters:
+ *       - in: query
+ *         name: code
+ *         schema:
+ *           type: string
+ *         description: Authorization code from Google
  *     responses:
- *       410:
- *         description: Google orqali kirish olib tashlangan
+ *       302:
+ *         description: Redirect to frontend with token
+ *       400:
+ *         description: Authentication failed
  */
 router.get('/google/callback', googleRemoved);
 
