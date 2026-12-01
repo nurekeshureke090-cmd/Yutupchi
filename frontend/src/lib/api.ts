@@ -319,18 +319,37 @@ export const authApi = {
    * Rejim yoqilganini faqat server biladi, frontendda sozlama kerak emas.
    */
   async guestLogin(): Promise<string | null> {
-    try {
-      const res = await fetch(`${API_BASE}/auth/guest`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-      });
-      if (!res.ok) return null;
-      const json = await res.json();
-      return json?.data?.accessToken ?? null;
-    } catch {
-      return null;
+    // Xato sababini yuqoriga uzatamiz — login sahifasida "nima bo'ldi" ko'rinadi.
+    // Avval qisqa timeout (proxy sovuq bo'lsa kutib qolmasin), keyin to'liq.
+    for (const timeoutMs of [12_000, 60_000]) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const res = await fetch(`${API_BASE}/auth/guest`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: '{}',
+        });
+        const text = await res.text();
+        if (!res.ok) {
+          throw new Error(`Server ${res.status}: ${text.slice(0, 120)}`);
+        }
+        const json = JSON.parse(text);
+        const token = json?.data?.accessToken ?? null;
+        if (!token) throw new Error('Server token qaytarmadi');
+        return token;
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        // Timeout bo'lsa — uzunroq kutish bilan yana bir marta
+        if (msg.includes('abort') && timeoutMs === 12_000) continue;
+        throw new Error(msg);
+      } finally {
+        clearTimeout(timer);
+      }
     }
+    return null;
   },
 
   async logout(): Promise<void> {

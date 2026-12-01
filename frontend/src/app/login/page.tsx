@@ -51,6 +51,7 @@ export default function LoginPage() {
   /** Kirish — Google OAuth olib tashlangan, yagona yo'l mehmon sessiyasi */
   const enterAsGuest = async () => {
     setGuestLoading(true);
+    setLoginError('');
     try {
       const token = await authApi.guestLogin();
       if (token) {
@@ -58,9 +59,11 @@ export default function LoginPage() {
         window.location.href = '/dashboard';
         return;
       }
-      setLoginError("Mehmon rejimi o'chirilgan. Serverda GUEST_MODE=true qiling.");
-    } catch {
-      setLoginError("Kirish amalga oshmadi. Qayta urinib ko'ring.");
+      setLoginError("Kirish amalga oshmadi: server token qaytarmadi. Qayta urinib ko'ring.");
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      setLoginError(`Kirish amalga oshmadi — ${msg}`);
+      logClientError(`Guest login failed: ${msg}`, { level: 'error' });
     } finally {
       setGuestLoading(false);
     }
